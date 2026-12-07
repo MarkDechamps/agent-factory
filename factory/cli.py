@@ -1,6 +1,7 @@
 """factory: one entry point for sessions, workers, hooks and the pane.
 
   factory ticket key|new|branches|switch|close ...     ticket checkouts (see factory/ticket.py)
+  factory ticket run <KEY> [--detach]                  approved plan → unattended to ready-to-push (factory/runner.py)
   factory tracker show <KEY>                           ticket as text (title, status, body, comments)
   factory tracker children <KEY>                       subtasks / sub-issues
   factory tracker post-comment <KEY> <file.md>         post as the owner (only after their yes)

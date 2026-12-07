@@ -6,6 +6,7 @@ factory ticket branches <repo> <KEY>              → update the default branch,
 factory ticket switch <repo> <KEY> <branch>       → switch to an existing remote branch (never creates one)
 factory ticket skills <repo> <KEY>                → the checkout's skills and agents: name, path, description (no bodies)
 factory ticket close <KEY>                        → delete the checkout dir (notes stay); refuses with unpushed or dirty work
+factory ticket run <KEY> [--detach]               → after the plan is approved: run the rest unattended to ready-to-push
 """
 from __future__ import annotations
 
@@ -101,6 +102,9 @@ def close(cfg: Config, key: str) -> Path:
 
 def main(argv: list[str]) -> int:
     cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    if cmd == "run":
+        from .runner import main as run
+        return run(rest)
     cfg = load()
     from .tracker import make as make_tracker
     try:

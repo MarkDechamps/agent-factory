@@ -22,8 +22,10 @@ from ..config import Config, load
 from ..util import current_branch, expand, git_ok, json_update, locked
 
 PROMPTS = Path(__file__).parent / "prompts"
-JOBS = ("comments", "build", "conflicts", "merged", "resume")
-TIMEOUT = {"resume": 4 * 3600}
+JOBS = ("comments", "build", "conflicts", "merged")
+# Jobs of the phase runner (factory/runner.py): they never push; the runner runs the gate, the suite and the checks.
+RUNNER_JOBS = ("acceptance", "implement", "fix-review", "fix-suite", "fix-acceptance", "retro")
+TIMEOUT = {"implement": 3 * 3600}
 
 SCHEMA = {
     "type": "object",
@@ -36,6 +38,16 @@ SCHEMA = {
     },
     "required": ["summary", "pushed", "questions"],
 }
+EXTRA_FIELDS = {
+    "implement": {"remaining": {"type": "integer", "description": "plan steps still unticked after this run"}},
+    "acceptance": {"files": {"type": "array", "items": {"type": "string"},
+                             "description": "absolute paths of the acceptance test files you wrote"}},
+}
+
+
+def schema(job: str) -> dict:
+    extra = EXTRA_FIELDS.get(job, {})
+    return {**SCHEMA, "properties": {**SCHEMA["properties"], **extra}, "required": SCHEMA["required"] + list(extra)}
 
 # Guardrails against mistakes and prompt injection (not a sandbox: the pre-push hook is the hard gate).
 DENY = [
@@ -82,9 +94,13 @@ def prompt(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str]) 
         "on_origin": "yes" if git_ok(co.path, "rev-parse", "-q", "--verify", f"origin/{branch}") else "no",
         "skills": repo_skills.index(co.path) or "(none)",
         "teammates": "", "pipeline": "", "logs": "", "diff_file": "",
+        "repos": "\n".join(f"  {c.repo_name}: {c.path}" for c in workspace.checkouts(cfg, co.key)) or f"  {co.path}",
+        "scenarios": "", "acceptance_style": "", "acceptance_log": "", "round_file": "", "suite_log": "",
+        "retro_file": str(notes / "retro.md"),
     }
     values.update(args)
-    common = Template((PROMPTS / "common.md").read_text()).safe_substitute(values)
+    common_file = "run-common.md" if job in RUNNER_JOBS else "common.md"
+    common = Template((PROMPTS / common_file).read_text()).safe_substitute(values)
     task = Template((PROMPTS / f"{job}.md").read_text()).safe_substitute(values)
     return f"{common}\n\n{task}"
 
@@ -110,7 +126,7 @@ def claude_command(cfg: Config, co: workspace.Checkout, job: str, text: str) -> 
         "--add-dir", str(co.path),
         "--no-session-persistence",
         "--max-budget-usd", str(cfg.babysitter.job_budget_usd),
-        "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
+        "--output-format", "json", "--json-schema", json.dumps(schema(job)),
     ]
 
 
@@ -118,36 +134,45 @@ def run_claude(cmd: list[str], cwd: Path, env: dict, out, err, timeout: int) -> 
     return subprocess.run(cmd, cwd=cwd, env=env, stdout=out, stderr=err, timeout=timeout).returncode
 
 
-def run_job(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str], marks: dict[str, str]) -> int:
+def invoke(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str],
+           env: dict[str, str] | None = None) -> dict | None:
+    """One headless run: logs it, records its cost, files its questions in the inbox.
+    The structured output plus 'usd', or None when the run failed."""
     notes = workspace.notes(cfg, co.key)
     out_file = notes / f"worker-{co.repo_name}-{job}.json"
     err_file = notes / f"worker-{co.repo_name}-{job}.stderr"
-    env = {**cfg.repo(co.repo_name).environ(), "FACTORY_WORKER": "1"}
+    run_env = {**cfg.repo(co.repo_name).environ(), **(env or {}), "FACTORY_WORKER": "1"}
     started = time.time()
     with out_file.open("w") as out, err_file.open("w") as err:
         try:
-            rc = run_claude(claude_command(cfg, co, job, prompt(cfg, co, job, args)), cfg.root, env, out, err,
+            rc = run_claude(claude_command(cfg, co, job, prompt(cfg, co, job, args)), cfg.root, run_env, out, err,
                             TIMEOUT.get(job, 7200))
         except subprocess.TimeoutExpired:
             rc = 124
-    result = _parse(out_file)
+    result = _parse(out_file) or {}
+    usd = result.get("total_cost_usd", 0.0)
     if result:
-        costs.record(cfg, job, co.key, co.repo_name, model_for(cfg, job),
-                     result.get("total_cost_usd", 0.0), result.get("num_turns", 0))
-    so = (result or {}).get("structured_output") or {}
+        costs.record(cfg, job, co.key, co.repo_name, model_for(cfg, job), usd, result.get("num_turns", 0))
+    so = result.get("structured_output") or {}
     if not so.get("summary"):
         _log(cfg, co, f"{job}: worker failed (exit {rc}, {int(time.time() - started)} s), see {out_file.name}")
-        with json_update(workspace.state_file(cfg, co.key, co.repo_name)) as st:
-            st.setdefault("failures", {})[job] = st.get("failures", {}).get(job, 0) + 1
-        return 3
+        return None
     pushed = f" [pushed {so['pushed']}]" if so.get("pushed") else ""
-    usd = (result or {}).get("total_cost_usd", 0.0)
     _log(cfg, co, f"{job}: {' '.join(so['summary'].split())}{pushed} (${usd:.2f})")
     for q in so.get("questions", []):
         inbox.add(cfg, co.key, inbox.IMPORTANT, q, action=f"answer in a session: /ticket {co.key}")
+    return {**so, "usd": usd}
+
+
+def run_job(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str], marks: dict[str, str]) -> int:
+    so = invoke(cfg, co, job, args)
     with json_update(workspace.state_file(cfg, co.key, co.repo_name)) as st:
+        failures = st.setdefault("failures", {})
+        if so is None:
+            failures[job] = failures.get(job, 0) + 1
+            return 3
         st.update(marks)
-        st.setdefault("failures", {}).pop(job, None)
+        failures.pop(job, None)
     return 0
 
 
@@ -176,7 +201,7 @@ def _pairs(items: list[str]) -> dict[str, str]:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="worker")
-    p.add_argument("job", choices=JOBS)
+    p.add_argument("job", choices=JOBS + RUNNER_JOBS)
     p.add_argument("repo")
     p.add_argument("--arg", action="append", default=[])
     p.add_argument("--mark", action="append", default=[])

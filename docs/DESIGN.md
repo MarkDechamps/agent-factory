@@ -19,6 +19,7 @@ are theirs), **low cost** (scripts first, the cheapest model that can do the job
 | Inbox | what needs the owner: `important` items first, `info` items after, in the pane and at session start | `.factory/inbox.jsonl` |
 | Board | JSON snapshot per ticket for the side pane | `factory/board.py` |
 | Ticket skill | interactive flow: ticket → checkout → plan → implement → gate → push → hand over | `.claude/skills/ticket/` |
+| Phase runner | approved plan → ready-to-push, unattended, one fresh headless run per phase | `factory/runner.py` |
 | Project pack | per-project lessons, generated tools, reviewer rules, QA notes | `project/` |
 
 ## Ticket layout
@@ -56,12 +57,34 @@ Each tick, per ticket repo, for free (git + REST):
 | behind default branch (daily) | script merges and pushes when clean; conflict → `conflicts` job | none |
 | PR merged | worker `merged`: draft the tracker comment (criteria → tests) | `babysitter.cheap_model` |
 | ticket done/dropped in tracker | stop watching | none |
-| stalled pre-PR ticket (opt-in) | worker `resume` | `babysitter.model` |
+| approved, idle pre-PR ticket (opt-in `resume`) | the phase runner | `babysitter.model` |
 
 A ticket is skipped while an interactive session works on it (`notes/<KEY>/.active` touched by a PostToolUse hook
 within `babysitter.idle_minutes`), while its worker runs (`notes/<KEY>/.worker.lock` held), or with uncommitted or
 unpushed work. An event is marked handled only when the worker succeeded; a failed worker is retried once, then goes
 to the inbox as `important`. Each job has `--max-budget-usd`; a daily budget pauses all jobs and raises one item.
+
+## Phase runner
+
+`factory ticket run <KEY> [--detach]` (`factory/runner.py`) takes a ticket from the approved plan to ready-to-push
+without a session: every phase is a fresh `claude -p` run (or a script), and only the notes carry over, so no context
+grows across phases and nobody has to `/clear`. It holds `notes/<KEY>/.worker.lock`, so the babysitter leaves the
+ticket alone while it runs.
+
+| Phase | What | LLM |
+|---|---|---|
+| acceptance (opt-in) | one run writes the plan's `## Acceptance` scenarios as tests (it sees the ticket and decisions, not the plan's steps); the script checks they fail, then locks them in `notes/<KEY>/acceptance.json` | one run |
+| implement | one run per plan step until the worker reports none left | one per step |
+| accept | locked tests unchanged (sha256), the ticket's acceptance tests green, timed against `acceptance.max_seconds` | only to fix |
+| gate | review gate until CLEAN, then the full suite, until both stamps sit on HEAD | reviewer + one per fix |
+| retro | drafts rule, tool and lesson edits into `notes/<KEY>/retro.md`, applied later only after the owner's OK | none when all rounds were clean |
+| ready | one important inbox item: review, push and hand over in a session | none |
+
+It never pushes: pushing stays the owner's yes. It stops with an inbox item on a worker question, a run that failed
+twice, the gate past `review.max_rounds`, `runner.budget_usd`, or the daily budget; a rerun continues from the
+progress markers and the stamps. Locked acceptance tests: `guard.py` denies edits to them, the hash check is the hard
+gate. Acceptance tests run at the repo's integration-test tier (for Spring: MockMvc on one shared test context),
+never through a browser.
 
 ## Reconcile
 
@@ -95,7 +118,7 @@ Ordering: 👉 first, then 🔄, ⏳, ✔. One click on a ticket copies its resu
 ## Cost rules
 
 - Polling, merges, pushes, posting replies, suite runs: scripts, never an LLM.
-- Worker = one fresh `claude -p` per event, no session persistence, its own budget cap.
+- Worker = one fresh `claude -p` per event or runner phase, no session persistence, its own budget cap.
 - Gate: first round full review on `review.full_model`, later rounds re-check only the delta on `review.delta_model`.
 - Every job's cost lands in `.factory/costs.jsonl`; `factory cost` reports per job type and per ticket.
 - Self-improving: the retro step turns repeated mechanical work into a script under `project/tools/` (with a test) and

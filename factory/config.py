@@ -60,6 +60,7 @@ class Repo:
     test: str = ""
     suite: str = ""
     format_check: str = ""
+    acceptance: str = ""          # runs the ticket's acceptance tests; {classes} = comma-separated class names, {files} = paths
     needs_docker: bool = False
     copy_files: tuple[str, ...] = ()
     reviewer: str = ""
@@ -99,6 +100,19 @@ class Babysitter:
 
 
 @dataclass(frozen=True)
+class Runner:
+    budget_usd: float = 15.0      # all headless runs of one `factory ticket run` together
+    max_steps: int = 20           # implement runs before the runner stops and asks
+
+
+@dataclass(frozen=True)
+class Acceptance:
+    enabled: bool = False
+    max_seconds: int = 60         # wall time of one ticket's acceptance run, build tool start-up included
+    style: str = "project/acceptance.md"   # how this project writes acceptance tests (tier, base class, what to mock)
+
+
+@dataclass(frozen=True)
 class Config:
     root: Path
     owner: Owner
@@ -107,6 +121,8 @@ class Config:
     repos: tuple[Repo, ...]
     review: Review
     babysitter: Babysitter
+    runner: Runner = Runner()
+    acceptance: Acceptance = Acceptance()
 
     def repo(self, name: str) -> Repo:
         for r in self.repos:
@@ -174,6 +190,8 @@ def parse(raw: dict, root: Path = ROOT) -> Config:
         repos=repos,
         review=_section(Review, raw.get("review", {}), "review"),
         babysitter=_section(Babysitter, raw.get("babysitter", {}), "babysitter"),
+        runner=_section(Runner, raw.get("runner", {}), "runner"),
+        acceptance=_section(Acceptance, raw.get("acceptance", {}), "acceptance"),
     )
 
 

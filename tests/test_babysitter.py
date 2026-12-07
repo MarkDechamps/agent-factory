@@ -168,7 +168,7 @@ class WorkerTest(unittest.TestCase):
         cfg, _ = make_root()
         path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
         co = workspace.from_path(cfg, path)
-        for job in worker.JOBS:
+        for job in worker.JOBS + worker.RUNNER_JOBS:
             text = worker.prompt(cfg, co, job, {"pr_url": "u"})
             self.assertNotRegex(text, r"\$[a-z_]+\b", job)
 

@@ -50,15 +50,21 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    `decisions.md` as it is made (no ids like D3 in what the user sees), and each resolved term in `<repo>/GLOSSARY.md`
    the same moment. No ADRs: `decisions.md` holds the decisions. Then `plan.md`: numbered steps with files and lines,
    a cost line per addition beyond the criteria (rules.md, Scope), a `## QA checks` section (1-3 end-to-end scenarios
-   that tests cannot prove, or "none, covered by <tests>"), and the open questions. Each step is a vertical slice: a
+   that tests cannot prove, or "none, covered by <tests>"), and the open questions. With `[acceptance] enabled` in
+   `factory.toml`, also a `## Acceptance` section: 1-3 given/when/then scenarios from the ticket's criteria, at the
+   tier `project/acceptance.md` names; they become tests before any code and stay locked (QA checks then keep only
+   what no test can prove). Each step is a vertical slice: a
    narrow but complete path through the layers it touches, with its own test, checkable on its own and sized for one
    worker; it names the steps it needs. A wide mechanical change (rename, retype) goes expand, migrate in batches,
    contract instead. Show it. Done when the user approves: commit a glossary change on its own, add
-   `- [x] plan approved <date>` to progress.md and stop (phase end).
+   `- [x] plan approved <date>` to progress.md. Then ask with AskUserQuestion: run the rest unattended (Recommended)
+   or step by step here. Unattended → `bin/factory ticket run <KEY> --detach`: one fresh headless run per phase
+   (acceptance tests, each step, gate fixes, suite fixes, retro draft) up to ready-to-push; it never pushes, and the
+   inbox says when it is ready or stuck. Tell the user that and stop. Step by step → stop (phase end).
 8. **Implement.** One fresh `ticket-worker` per plan step (foreground), never two steps per worker. Brief: read
    notes plan.md, decisions.md, progress.md and the repo skill files (paths) that apply to step N; do only step N (failing test first, targeted tests, commit); tick
    `- [x] step N <text> (<sha>)` and rewrite `Next:` in progress.md; return max 10 lines. Docker down → ask the user.
-   Done when every step is ticked: stop (phase end).
+   Done when every step is ticked (or the runner ticked `- [x] implemented`): stop (phase end).
 9. **Review gate.** Commit, then `bin/factory gate review <repo>` with `run_in_background`; wait for it.
    - Open PR threads join as items `PR-<id>`.
    - Each round's OPEN items go to one fresh `ticket-worker` (brief + the round file + the repo skill paths the
@@ -70,7 +76,8 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    Done when CLEAN on HEAD.
 10. **Full suite.** `bin/factory gate suite <repo> --background`, then `bin/factory wait <notes>/suite-<repo>.log.exit`
     (repeat until it prints the code). Not 0 → a worker fixes it (test first), commit, back to step 9.
-11. **Retro** (goal: zero remarks next time). For every item of all rounds, every PR thread, and every remark the user
+11. **Retro** (goal: zero remarks next time). After a runner run, `notes/<KEY>/retro.md` holds the drafts already:
+    add the user's own remarks and go to the table. Otherwise: for every item of all rounds, every PR thread, and every remark the user
     made on the code this session: which rule in the repo's skills or reviewer agent should have prevented it?
     Missing or vague → draft the smallest rule edit (with a short example when abstract). Exists but ignored → a process
     slip, no edit. Mechanical work done twice → a script in `project/tools/` (with a test) + a line in

@@ -309,22 +309,28 @@ class Babysitter:
         return "Commits by teammates on the PR (mention what they changed where it matters):\n" + \
             "\n".join("  " + line.split("\t", 2)[2] for line in lines)
 
-    # ---------- resume (opt-in)
+    # ---------- resume (opt-in): the phase runner on approved, idle, pre-PR tickets
 
     def maybe_resume(self, co: workspace.Checkout) -> None:
-        notes = workspace.notes(self.cfg, co.key)
-        progress = notes / "progress.md"
+        progress = workspace.notes(self.cfg, co.key) / "progress.md"
         if not progress.exists():
             return
-        text = progress.read_text()
         t = self.ticket(co.key)
-        if ("plan approved" not in text.lower() or "\nNext:" not in f"\n{text}"
+        if ("plan approved" not in progress.read_text().lower()
                 or t.get("category") != "in_progress" or not t.get("assignee_is_me")
                 or inbox.open_items(self.cfg, co.key)
-                or progress.stat().st_mtime <= self.state(co).get("resumed_at", 0)):
+                or progress.stat().st_mtime <= float(self.state(co).get("resumed_at", 0))):
             return
-        self.say(f"{co.key}/{co.repo_name}: resuming the stalled ticket")
-        self.start(co, "resume", {}, {"resumed_at": str(time.time())})
+        if self.dry_run:
+            self.say(f"{co.key}: would start the phase runner")
+            return
+        if not self.can_start(co, "runner"):
+            return
+        for c in workspace.checkouts(self.cfg, co.key):   # one runner per ticket, not one per repo
+            self.set_state(c, resumed_at=time.time())
+        from .. import runner
+        runner.detach(self.cfg, co.key)
+        self.say(f"{co.key}: phase runner started on the approved plan")
 
     # ---------- starting workers
 
@@ -341,15 +347,7 @@ class Babysitter:
         if self.dry_run:
             self.say(f"{co.key}/{co.repo_name}: would start worker '{job}'")
             return
-        if self.running_workers() >= self.cfg.babysitter.max_workers:
-            self.say(f"{co.key}/{co.repo_name}: worker '{job}' waits for a free slot")
-            return
-        spent = costs.spent_today(self.cfg)
-        if spent >= self.cfg.babysitter.daily_budget_usd:
-            inbox.add(self.cfg, "", inbox.IMPORTANT,
-                      f"Daily babysitter budget reached (${spent:.2f} of ${self.cfg.babysitter.daily_budget_usd:.2f}) "
-                      f"on {time.strftime('%Y-%m-%d')}: workers pause until tomorrow.",
-                      action="raise babysitter.daily_budget_usd in factory.toml, or wait")
+        if not self.can_start(co, job):
             return
         cmd = [sys.executable, "-m", "factory.babysitter.worker", job, str(co.path)]
         cmd += [f"--arg={k}={v}" for k, v in args.items()] + [f"--mark={k}={v}" for k, v in marks.items()]
@@ -357,6 +355,19 @@ class Babysitter:
             subprocess.Popen(cmd, cwd=self.cfg.root, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                              start_new_session=True, env=_env_without_claude())
         self.say(f"{co.key}/{co.repo_name}: worker '{job}' started")
+
+    def can_start(self, co: workspace.Checkout, job: str) -> bool:
+        if self.running_workers() >= self.cfg.babysitter.max_workers:
+            self.say(f"{co.key}/{co.repo_name}: '{job}' waits for a free slot")
+            return False
+        spent = costs.spent_today(self.cfg)
+        if spent >= self.cfg.babysitter.daily_budget_usd:
+            inbox.add(self.cfg, "", inbox.IMPORTANT,
+                      f"Daily babysitter budget reached (${spent:.2f} of ${self.cfg.babysitter.daily_budget_usd:.2f}) "
+                      f"on {time.strftime('%Y-%m-%d')}: workers pause until tomorrow.",
+                      action="raise babysitter.daily_budget_usd in factory.toml, or wait")
+            return False
+        return True
 
     def running_workers(self) -> int:
         return sum(is_locked(workspace.notes(self.cfg, k) / ".worker") for k in workspace.ticket_keys(self.cfg))

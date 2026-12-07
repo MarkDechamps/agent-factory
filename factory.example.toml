@@ -44,6 +44,8 @@ prelude = ""                           # shell run before each command, e.g. "so
 test = "./gradlew test --tests {tests}"   # targeted tests; {tests} = test names
 suite = "./gradlew test integrationTest spotlessCheck"   # full suite before a push (stamped)
 format_check = "./gradlew spotlessCheck"
+acceptance = ""                        # the ticket's acceptance tests ([acceptance] below); {classes} = comma-separated
+                                       # class names, {files} = paths, e.g. "./mvnw -q test -Dtest={classes}"
 needs_docker = true
 copy_files = []                        # gitignored files copied into every fresh clone: ["~/secrets/local.properties:local.properties"]
 reviewer = ".claude/agents/code-reviewer.md"   # in the repo, read from the default branch; missing → built-in reviewer
@@ -60,10 +62,20 @@ budget_usd = 4.0                       # per review run
 [babysitter]
 interval_seconds = 180
 max_workers = 2
-model = "sonnet"                       # comments, build, conflicts, resume
+model = "sonnet"                       # comments, build, conflicts, and the phase runner's runs
 cheap_model = "haiku"                  # merged comment draft and other mechanical jobs
 job_budget_usd = 3.0                   # --max-budget-usd per worker run
 daily_budget_usd = 20.0                # all workers together; reached → jobs pause, one important inbox item
 idle_minutes = 30                      # a ticket an interactive session touched this recently is left alone
 sync_hours = 24                        # merge the default branch into pushed ticket branches this often
-resume = false                         # continue stalled pre-PR tickets headless
+resume = false                         # start the phase runner on approved, idle, pre-PR tickets by itself
+
+[runner]                               # `factory ticket run <KEY>`: approved plan → ready to push, unattended
+budget_usd = 15.0                      # all headless runs of one run together (gate reviews included)
+max_steps = 20                         # implement runs before it stops and asks
+
+[acceptance]                           # acceptance tests written from the plan's scenarios before any code, locked
+enabled = false
+max_seconds = 60                       # one ticket's acceptance run, build start-up included; slower → info item
+style = "project/acceptance.md"        # how this project writes them: tier (e.g. MockMvc on @SpringBootTest), base
+                                       # class, what may be mocked
