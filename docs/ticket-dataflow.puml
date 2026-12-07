@@ -26,7 +26,7 @@ cloud "Code host + CI\n(GitHub / Bitbucket)" as host
 rectangle "Interactive session\n/ticket <KEY>" as session
 rectangle "Babysitter\n(daemon)" as baby
 
-database "Ticket clone" as clone
+database "Repo checkout\ntickets/<KEY>-<slug>/<repo>" as clone
 database "Notes\nnotes/<KEY>/" as notes
 database "Inbox" as inbox
 
@@ -50,10 +50,10 @@ legend bottom
   <b>1</b>  You start /ticket <KEY>, answer the grilling, approve the plan and the push.
   <b>2</b>  The session reads the ticket, its parent and children from the tracker.
   <b>3</b>  Decisions, plan and progress are written to notes/<KEY>/.
-  <b>4</b>  Workers commit each plan step (test first) in the ticket clone.
+  <b>4</b>  Workers commit each plan step (test first) in the repo checkout.
   <b>5</b>  After review gate + full suite stamps and your yes: push and post PR notes.
   <b>6</b>  The babysitter polls the PR: review threads, CI runs, conflicts, merge state.
-  <b>7</b>  Its workers fix comments, CI and conflicts in the clone, or merge the default branch.
+  <b>7</b>  Its workers fix comments, CI and conflicts in the repo checkout, or merge the default branch.
   <b>8</b>  They push (through the same gate) and reply to review threads.
   <b>9</b>  What only you can decide, and drafts to approve, land in the inbox.
   <b>10</b> The inbox reaches you at session start and in the side pane.
@@ -76,7 +76,7 @@ actor Developer as user
 participant "Session\n(orchestrator)" as S
 participant "Workers +\ngate" as W
 database "notes/<KEY>/" as notes
-database "Ticket clone" as clone
+database "Repo checkout\ntickets/<KEY>-<slug>/<repo>" as clone
 database "Stamps" as stamps
 database "Glossary, skills,\nlessons, tools" as know
 participant "Issue tracker\n(external)" as tracker #D0D0D0
@@ -85,7 +85,7 @@ participant "Code host\n(external)" as host #D0D0D0
 == Setup + read (steps 1-6) ==
 user -> S : /ticket <KEY>, subtask, branch
 tracker -> S : ticket, parent, children
-host -> clone : fresh clone + pre-push hook
+host -> clone : git clone of the repo\n+ pre-push hook
 know -> S : repo CLAUDE.md, skill index,\nglossary, lessons
 S -> notes : ticket.md
 
@@ -148,7 +148,7 @@ rectangle "Workers\ncomments · build · conflicts\nresume (Sonnet)" as fix
 rectangle "Daily merge of\ndefault branch (script)" as merge
 rectangle "Merged worker\n(Haiku)" as merged
 
-database "Ticket clone" as clone
+database "Repo checkout\ntickets/<KEY>-<slug>/<repo>" as clone
 database "Inbox" as inbox
 database "merged-comment.md" as comment
 
@@ -175,7 +175,7 @@ legend bottom
   <b>2</b>  Every 3 minutes: git + host REST API, no model. Skipped while you or a worker work on the ticket.
   <b>3</b>  New threads start a comments worker, failed CI a build worker, a conflict a conflicts worker,
       a stalled ticket (plan approved, Next: set) a resume worker.
-  <b>4</b>  The worker fixes in the clone; the review gate and full suite must stamp the new HEAD.
+  <b>4</b>  The worker fixes in the repo checkout; the review gate and full suite must stamp the new HEAD.
   <b>5</b>  It pushes and posts its thread replies (or reruns CI once for a known flaky failure).
   <b>6</b>  Once a day, a branch behind the default branch...
   <b>7</b>  ...gets it merged in by a script and pushed, when there are no conflicts.
