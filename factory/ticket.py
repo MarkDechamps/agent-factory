@@ -1,0 +1,134 @@
+"""Ticket checkouts: one fresh clone per repo under tickets/<KEY>-<slug>/<repo>.
+
+factory ticket key '<key or url>'                 → the normalized key
+factory ticket new <repo> <KEY> [slug]            → clone on the default branch, copy secret files, install the pre-push hook
+factory ticket branches <repo> <KEY>              → update the default branch, list remote branches that name the key
+factory ticket switch <repo> <KEY> <branch>       → switch to an existing remote branch (never creates one)
+factory ticket close <KEY>                        → delete the checkout dir (notes stay); refuses with unpushed or dirty work
+"""
+from __future__ import annotations
+
+import re
+import shutil
+import sys
+from pathlib import Path
+
+from . import workspace
+from .config import Config, expand, load
+from .util import current_branch, git, git_ok, is_dirty, run
+
+EXISTS, NOT_ON_REMOTE, UNSAFE = 2, 3, 4
+
+
+def slugify(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40]
+
+
+def new(cfg: Config, repo_name: str, key: str, slug: str = "") -> Path:
+    repo = cfg.repo(repo_name)
+    tdir = workspace.ticket_dir(cfg, key) or cfg.tickets_dir / (f"{key}-{slugify(slug)}" if slugify(slug) else key)
+    target = tdir / repo_name
+    if target.exists():
+        raise FileExistsError(f"already exists: {target}")
+    tdir.mkdir(parents=True, exist_ok=True)
+    run(["git", "clone", "--quiet", "--branch", repo.default_branch, repo.clone_url, str(target)], timeout=900)
+    for spec in repo.copy_files:
+        src, _, dest = spec.partition(":")
+        src_path = Path(expand(src))
+        if src_path.is_file():
+            name = dest or src_path.name
+            shutil.copy2(src_path, target / name)
+            if not git_ok(target, "check-ignore", "-q", name):   # a secret must never be committed
+                with (target / ".git" / "info" / "exclude").open("a") as f:
+                    f.write(f"/{name}\n")
+        else:
+            print(f"warning: {src_path} not found; copy it into {target} by hand", file=sys.stderr)
+    from .gate.prepush import install_hook
+    install_hook(target, repo.default_branch)
+    workspace.notes(cfg, key)
+    return target
+
+
+def _target(cfg: Config, repo_name: str, key: str) -> Path:
+    tdir = workspace.ticket_dir(cfg, key)
+    if not tdir or not (tdir / repo_name / ".git").exists():
+        raise FileNotFoundError(f"no checkout of {repo_name} for {key}: run `factory ticket new {repo_name} {key}`")
+    return tdir / repo_name
+
+
+def update_default(cfg: Config, repo_name: str, path: Path) -> None:
+    default = cfg.repo(repo_name).default_branch
+    if current_branch(path) == default:
+        git(path, "pull", "--quiet", "--ff-only", "--prune", timeout=300)
+    else:
+        git(path, "fetch", "--quiet", "--prune", "origin", timeout=300)
+
+
+def branches(cfg: Config, repo_name: str, key: str) -> list[str]:
+    path = _target(cfg, repo_name, key)
+    update_default(cfg, repo_name, path)
+    rx = re.compile(rf"(^|[^A-Za-z0-9]){re.escape(key)}([^0-9]|$)", re.IGNORECASE)
+    remote = git(path, "branch", "-r", "--format=%(refname:lstrip=3)").splitlines()
+    return [b for b in remote if rx.search(b)]
+
+
+def switch(cfg: Config, repo_name: str, key: str, branch: str) -> Path:
+    path = _target(cfg, repo_name, key)
+    update_default(cfg, repo_name, path)
+    if not git_ok(path, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}"):
+        raise LookupError(f"branch not on remote: {branch}")
+    git(path, "switch", "--quiet", branch)
+    return path
+
+
+def close(cfg: Config, key: str) -> Path:
+    tdir = workspace.ticket_dir(cfg, key)
+    if not tdir:
+        raise FileNotFoundError(f"no checkout dir for {key}")
+    for co in workspace.checkouts(cfg, key):
+        if is_dirty(co.path):
+            raise PermissionError(f"{co.path} has uncommitted changes")
+        branch = current_branch(co.path)
+        if branch != cfg.repo(co.repo_name).default_branch:
+            upstream = f"origin/{branch}"
+            if not git_ok(co.path, "rev-parse", "-q", "--verify", upstream) or \
+                    git(co.path, "rev-list", "--count", f"{upstream}..HEAD") != "0":
+                raise PermissionError(f"{co.path}: branch {branch} has commits that are not on origin")
+    shutil.rmtree(tdir)
+    return tdir
+
+
+def main(argv: list[str]) -> int:
+    cmd, rest = (argv[0], argv[1:]) if argv else ("", [])
+    cfg = load()
+    from .tracker import make as make_tracker
+    try:
+        if cmd == "key" and len(rest) == 1:
+            print(make_tracker(cfg).parse_key(rest[0]))
+        elif cmd == "new" and len(rest) in (2, 3):
+            key = make_tracker(cfg).parse_key(rest[1])
+            path = new(cfg, rest[0], key, rest[2] if len(rest) == 3 else "")
+            print(f"{git(path, 'log', '-1', '--oneline')}\n{path}")
+        elif cmd == "branches" and len(rest) == 2:
+            print("\n".join(branches(cfg, rest[0], rest[1].upper())))
+        elif cmd == "switch" and len(rest) == 3:
+            path = switch(cfg, rest[0], rest[1].upper(), rest[2])
+            print(f"{git(path, 'log', '-1', '--oneline')}\n{path}")
+        elif cmd == "close" and len(rest) == 1:
+            print(f"deleted {close(cfg, rest[0].upper())} (notes kept)")
+        else:
+            print(__doc__.split("\n\n", 1)[1], file=sys.stderr)
+            return 1
+    except ValueError as e:
+        print(f"ticket: {e}", file=sys.stderr)
+        return 1
+    except FileExistsError as e:
+        print(f"ticket: {e}", file=sys.stderr)
+        return EXISTS
+    except LookupError as e:
+        print(f"ticket: {e}", file=sys.stderr)
+        return NOT_ON_REMOTE
+    except (PermissionError, FileNotFoundError) as e:
+        print(f"ticket: {e}", file=sys.stderr)
+        return UNSAFE
+    return 0

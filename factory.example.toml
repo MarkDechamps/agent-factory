@@ -1,0 +1,67 @@
+# Agent factory config. Copy to factory.toml (setup.py does it for you). factory.toml is gitignored: it holds paths
+# to your own secret files, never the secrets themselves.
+
+[owner]
+name = "Alex"                          # how replies and comments are signed
+display_names = ["Alex Example"]       # how the code host shows you: tells your own PR comments from reviewers'
+email = "alex@example.com"
+
+[tracker]
+type = "github"                        # github | jira
+# github: issues of one repo. Keys look like GH-123 (prefix below); "#123", "123" and issue URLs are accepted too.
+repo = "alex/shop-api"
+key_prefix = "GH"
+token_file = ""                        # empty = use the gh CLI login
+# jira:
+# url = "https://example.atlassian.net"
+# project = "SHOP"                     # keys SHOP-123
+# email = "alex@example.com"           # Atlassian login
+# token_file = "~/.jira.token"         # id.atlassian.com → Security → API tokens
+# done_statuses = []                   # extra status names that count as done (status category 'done' always does)
+# dropped_statuses = ["Won't Do"]      # stop watching, no merged comment
+# write = "manual"                     # manual = draft only, the owner posts | auto = post the merged comment itself
+
+[host]
+type = "github"                        # github | bitbucket
+token_file = ""                        # github: empty = gh CLI login
+# bitbucket:
+# workspace = "example"
+# email = "alex@example.com"           # Atlassian login
+# token_file = "~/.bitbucket.token"    # API token with PR read/write and pipeline read/write scopes
+bots = []                              # display names of review bots; their comments count as reviewer comments
+
+# One block per repo a ticket can touch.
+[[repos]]
+name = "shop-api"
+clone_url = "git@github.com:alex/shop-api.git"
+default_branch = "main"
+route = ["[BE]", "backend"]            # ticket summary prefix or label that picks this repo
+env = { JAVA_HOME = "~/.sdkman/candidates/java/25.0.3-tem" }
+prelude = ""                           # shell run before each command, e.g. "source ~/.nvm/nvm.sh && nvm use 22 >/dev/null"
+test = "./gradlew test --tests {tests}"   # targeted tests; {tests} = test names
+suite = "./gradlew test integrationTest spotlessCheck"   # full suite before a push (stamped)
+format_check = "./gradlew spotlessCheck"
+needs_docker = true
+copy_files = []                        # gitignored files copied into every fresh clone: ["~/secrets/local.properties:local.properties"]
+reviewer = ".claude/agents/code-reviewer.md"   # in the repo, read from the default branch; missing → built-in reviewer
+rules = [".claude/skills/*/SKILL.md", "CLAUDE.md"]   # rule files the reviewer reads (from the default branch)
+
+[review]
+full_model = "opus"                    # round 1 and --full
+delta_model = "sonnet"                 # later rounds: only the delta since the last reviewed commit
+repeat_full_model = "sonnet"           # later full rounds (rebase, big delta)
+delta_max_lines = 400
+max_rounds = 3                         # rounds since the last CLEAN before a human looks
+budget_usd = 4.0                       # per review run
+
+[babysitter]
+interval_seconds = 180
+max_workers = 2
+model = "sonnet"                       # comments, build, conflicts, resume
+cheap_model = "haiku"                  # merged comment draft and other mechanical jobs
+job_budget_usd = 3.0                   # --max-budget-usd per worker run
+daily_budget_usd = 20.0                # all workers together; reached → jobs pause, one important inbox item
+idle_minutes = 30                      # a ticket an interactive session touched this recently is left alone
+sync_hours = 24                        # merge the default branch into pushed ticket branches this often
+resume = false                         # continue stalled pre-PR tickets headless
+notify = "bin/notify"                  # command for important inbox items, text on stdin (bin/notify: WSL, Linux, macOS)

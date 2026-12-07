@@ -1,0 +1,36 @@
+# Agent factory
+
+A Claude Code workspace that takes tickets from plan to merge with as little of your attention as possible, without
+trading away quality, and at low cost.
+
+- `/ticket <KEY>`: fresh checkout per repo → read the ticket → grill and plan (you approve) → implement with cheap
+  workers → review gate → full suite → push → hand over.
+- **Review gate**: a fresh headless reviewer per commit, with rules taken from the default branch (a branch cannot weaken
+  its own review). Findings carry over from round to round; later rounds re-check only the delta on a cheaper model.
+- **Push rule**: Claude can only push a commit the gate stamped CLEAN and the full suite stamped green. A git `pre-push`
+  hook enforces it, however the push is typed. You push by hand freely.
+- **Babysitter**: an unattended daemon watches every PR until merge. Polling is free (git + REST); a headless worker
+  starts only for a real event: new review threads, failed CI, conflicts, a merge that needs a hand-over comment.
+- **Inbox + side pane**: you are interrupted only for decisions that are yours (desktop notification); everything else
+  waits in the ticket-board pane.
+- **Self-improving**: each ticket's retro turns repeated mechanical work into scripts under `project/tools/` and
+  environment facts into `project/lessons.md`.
+
+Supports GitHub (issues + PRs + Actions) and Jira + Bitbucket (PRs + Pipelines), in any combination.
+
+## Needs
+
+Linux, macOS or WSL2 with git ≥ 2.38, Python ≥ 3.11, Claude Code. For GitHub: the `gh` CLI logged in (or a token file).
+For Jira / Bitbucket: an Atlassian API token in a file (`chmod 600`).
+
+## Start
+
+```
+git clone <this repo> ~/agent-factory && cd ~/agent-factory && claude
+```
+
+On the first start Claude asks which tracker and host you use and which repos tickets touch, writes `factory.toml`
+(`setup.py`), and checks every login. Restart Claude once after that, then: `/ticket <KEY>`.
+
+Useful commands: `bin/factory board`, `bin/factory inbox`, `bin/factory cost`, `bin/factory babysitter status`.
+Design: `docs/DESIGN.md`. Tests: `python3 -m unittest discover -s tests`.

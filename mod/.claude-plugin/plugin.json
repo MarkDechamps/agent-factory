@@ -1,0 +1,1 @@
+{ "name": "ticket-board", "version": "0.1.0", "description": "Agent factory ticket board: who must act, step checklist, CI and alerts per ticket", "types": "./types/index.d.ts" }

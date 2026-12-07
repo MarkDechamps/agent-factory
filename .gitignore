@@ -1,0 +1,7 @@
+factory.toml
+.factory/
+tickets/
+notes/
+__pycache__/
+*.pyc
+mod/node_modules/

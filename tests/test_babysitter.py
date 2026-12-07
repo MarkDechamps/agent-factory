@@ -1,0 +1,234 @@
+import json
+import os
+import time
+import unittest
+from unittest import mock
+
+from factory import board, inbox, workspace
+from factory.babysitter import daemon, worker
+from factory.config import ConfigError, parse
+from factory.host.base import Pipeline, Thread, ThreadComment
+from factory.tracker.base import Status
+from factory.util import read_json
+
+from helpers import FakeHost, FakeTracker, clone_ticket, commit, make_root, pr, sh
+
+
+class Spy(daemon.Babysitter):
+    """Records worker starts instead of spawning processes."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.started: list[tuple[str, str, dict, dict]] = []
+
+    def start(self, co, job, args, marks):
+        self.started.append((co.key, job, args, marks))
+
+
+def thread(tid: int, *comments: tuple[int, str], resolved=False) -> Thread:
+    return Thread(tid, "app.txt", 2, resolved, False,
+                  tuple(ThreadComment(cid, author, "2026-12-01T10:00:00Z", f"text {cid}") for cid, author in comments))
+
+
+class ConfigTest(unittest.TestCase):
+    def test_unknown_key_is_rejected(self):
+        cfg, _ = make_root()
+        with self.assertRaises(ConfigError):
+            parse({"owner": {"name": "x", "display_names": [], "email": ""}, "tracker": {"type": "github", "typo": 1},
+                   "host": {"type": "github"}, "repos": [{"name": "a", "clone_url": "u"}]})
+
+    def test_repo_lookup_and_paths(self):
+        cfg, root = make_root(("api", "web"))
+        self.assertEqual(cfg.repo("web").default_branch, "main")
+        self.assertEqual(cfg.tickets_dir, root / "tickets")
+
+
+class WorkspaceTest(unittest.TestCase):
+    def test_checkouts_and_from_path(self):
+        cfg, _ = make_root(("api", "web"))
+        clone_ticket(cfg, "GH-12", "api", "gh-12-x")
+        web = clone_ticket(cfg, "GH-12", "web")
+        self.assertEqual([(c.key, c.repo_name) for c in workspace.checkouts(cfg)], [("GH-12", "api"), ("GH-12", "web")])
+        co = workspace.from_path(cfg, web / "src" / "x.py")
+        self.assertEqual((co.key, co.repo_name), ("GH-12", "web"))
+        self.assertIsNone(workspace.from_path(cfg, cfg.root / "notes"))
+
+
+class BabysitterTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg, self.root = make_root(("api", "web"), idle_minutes=30)
+        self.host, self.tracker = FakeHost(), FakeTracker()
+        self.b = Spy(self.cfg, self.host, self.tracker)
+        self.path = clone_ticket(self.cfg, "GH-1", "api", "gh-1-feature")
+        commit(self.path, "app.txt", "one\nTWO\nthree\n")
+        sh("git", "push", "-q", "-u", "origin", "gh-1-feature", cwd=self.path)
+
+    def test_new_thread_starts_comments_job_once(self):
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature")
+        self.host.thread_list = [thread(10, (10, "Reviewer"))]
+        self.b.tick()
+        self.assertEqual([s[1] for s in self.b.started], ["comments"])
+        marks = self.b.started[0][3]
+        # the worker applies the marks on success; simulate that
+        with mock.patch.object(worker, "load", return_value=self.cfg):
+            from factory.util import json_update
+            with json_update(workspace.state_file(self.cfg, "GH-1", "api")) as st:
+                st.update(marks)
+        self.b.started.clear()
+        self.b.tick()
+        self.assertEqual(self.b.started, [])
+        threads = read_json(workspace.review_dir(self.cfg, "GH-1", "api") / "pr-threads.json", {})
+        self.assertEqual(threads["items"][0]["id"], "PR-10")
+
+    def test_owner_reply_and_resolved_threads_do_not_trigger(self):
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature")
+        self.host.thread_list = [thread(10, (10, "Reviewer"), (11, "Me Myself")), thread(20, (20, "Reviewer"), resolved=True)]
+        self.b.tick()
+        self.assertEqual(self.b.started, [])
+
+    def test_bot_comment_counts_as_reviewer(self):
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature")
+        self.host.thread_list = [thread(10, (10, "review-bot"))]
+        self.b.tick()
+        self.assertEqual([s[1] for s in self.b.started], ["comments"])
+
+    def test_failed_ci_on_head_starts_build_job(self):
+        head = sh("git", "rev-parse", "HEAD", cwd=self.path)
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature")
+        self.host.ci = Pipeline("run-1", "41", "COMPLETED", "FAILED", head, "https://ci/41")
+        self.b.tick()
+        self.assertEqual([s[1] for s in self.b.started], ["build"])
+        self.assertIn("build.log", self.b.started[0][2]["logs"])
+
+    def test_conflict_with_default_branch_starts_conflicts_job(self):
+        other = clone_ticket(self.cfg, "GH-99", "api")
+        commit(other, "app.txt", "one\nOTHER\nthree\n")
+        sh("git", "push", "-q", "origin", "main", cwd=other)
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature")
+        self.b.tick()
+        self.assertEqual([s[1] for s in self.b.started if s[0] == "GH-1"], ["conflicts"])
+
+    def test_active_session_and_dirty_tree_are_left_alone(self):
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature")
+        self.host.thread_list = [thread(10, (10, "Reviewer"))]
+        (workspace.notes(self.cfg, "GH-1") / ".active").touch()
+        self.b.tick()
+        self.assertEqual(self.b.started, [])
+        os.utime(workspace.notes(self.cfg, "GH-1") / ".active", (0, 0))
+        (self.path / "app.txt").write_text("dirty\n")
+        self.b.tick()
+        self.assertEqual(self.b.started, [])
+
+    def test_daily_sync_merges_default_branch_and_pushes(self):
+        other = clone_ticket(self.cfg, "GH-99", "api")
+        commit(other, "other.txt", "x\n")
+        sh("git", "push", "-q", "origin", "main", cwd=other)
+        self.b.tick()       # no PR: only the sync runs
+        self.assertEqual(sh("git", "rev-list", "--count", "HEAD..origin/main", cwd=self.path), "0")
+        self.assertEqual(sh("git", "rev-parse", "HEAD", cwd=self.path),
+                         sh("git", "rev-parse", "origin/gh-1-feature", cwd=self.path))
+
+    def test_merged_pr_drafts_comment_then_raises_info_item(self):
+        src = sh("git", "rev-parse", "HEAD", cwd=self.path)
+        base = sh("git", "rev-parse", "origin/main", cwd=self.path)
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature", "MERGED", source_sha=src, target_sha=base)
+        self.b.tick()
+        self.assertEqual([s[1] for s in self.b.started], ["merged"])
+        diff = self.b.started[0][2]["diff_file"]
+        self.assertIn("+TWO", open(diff).read())
+        from factory.util import json_update
+        with json_update(workspace.state_file(self.cfg, "GH-1", "api")) as st:
+            st.update(self.b.started[0][3])
+        (workspace.notes(self.cfg, "GH-1") / "merged-comment.md").write_text("**GH-1**")
+        self.b.tick()
+        items = inbox.open_items(self.cfg, "GH-1")
+        self.assertTrue(any("drafted" in i.text for i in items))
+        self.assertEqual(self.tracker.comments, [])
+
+    def test_dropped_ticket_is_not_watched(self):
+        self.tracker.status_map["GH-1"] = Status("GH-1", "closed", "dropped", "", False)
+        self.host.prs["gh-1-feature"] = pr("gh-1-feature")
+        self.host.thread_list = [thread(10, (10, "Reviewer"))]
+        self.b.tick()
+        self.assertEqual(self.b.started, [])
+
+    def test_repeated_failures_stop_retrying_and_raise_important_item(self):
+        b = daemon.Babysitter(self.cfg, self.host, self.tracker)
+        co = workspace.checkouts(self.cfg, "GH-1")[0]
+        from factory.util import json_update
+        with json_update(workspace.state_file(self.cfg, "GH-1", "api")) as st:
+            st["failures"] = {"comments": 2}
+        b.start(co, "comments", {}, {"comments_handled": "{}"})
+        self.assertTrue(any(i.level == inbox.IMPORTANT for i in inbox.open_items(self.cfg, "GH-1")))
+        self.assertEqual(read_json(workspace.state_file(self.cfg, "GH-1", "api"), {})["comments_handled"], "{}")
+
+
+class WorkerTest(unittest.TestCase):
+    def test_prompt_fills_every_placeholder(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
+        co = workspace.from_path(cfg, path)
+        for job in worker.JOBS:
+            text = worker.prompt(cfg, co, job, {"pr_url": "u"})
+            self.assertNotRegex(text, r"\$[a-z_]+\b", job)
+
+    def test_success_marks_state_and_files_questions(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
+        co = workspace.from_path(cfg, path)
+        out = {"total_cost_usd": 0.42, "num_turns": 3,
+               "structured_output": {"summary": "fixed it", "pushed": "abc123", "questions": ["Which rounding?"]}}
+
+        def fake_run(cmd, cwd, env, stdout, stderr, timeout):
+            stdout.write(json.dumps(out))
+            return 0
+
+        with mock.patch.object(worker, "run_claude", fake_run):
+            rc = worker.run_job(cfg, co, "comments", {}, {"comments_handled": '{"10": 10}'})
+        self.assertEqual(rc, 0)
+        self.assertEqual(read_json(workspace.state_file(cfg, "GH-3", "api"), {})["comments_handled"], '{"10": 10}')
+        self.assertEqual([i.text for i in inbox.open_items(cfg, "GH-3")], ["Which rounding?"])
+        self.assertIn("fixed it [pushed abc123] ($0.42)", (workspace.notes(cfg, "GH-3") / "worker.log").read_text())
+
+    def test_failure_counts_and_marks_nothing(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
+        co = workspace.from_path(cfg, path)
+        with mock.patch.object(worker, "run_claude", lambda *a: 1):
+            rc = worker.run_job(cfg, co, "build", {}, {"ci_handled": "run-1"})
+        st = read_json(workspace.state_file(cfg, "GH-3", "api"), {})
+        self.assertEqual((rc, st.get("ci_handled"), st["failures"]["build"]), (3, None, 1))
+
+
+class BoardTest(unittest.TestCase):
+    def test_card_steps_and_who(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-5", "api", "gh-5-x")
+        notes = workspace.notes(cfg, "GH-5")
+        (notes / "ticket.md").write_text("t")
+        (notes / "plan.md").write_text("p")
+        (notes / "progress.md").write_text("- [x] plan approved\n- [x] step 1 domain (abc)\n- [ ] step 2 adapter\nNext: 2\n")
+        commit(path, "app.txt", "x\n")
+        c = board.card(cfg, "GH-5")
+        marks = {s.num: s.mark for s in c.steps}
+        self.assertEqual((marks["3"], marks["4"]), ("done", "current"))
+        self.assertEqual([(s.num, s.mark) for s in c.steps[3].sub], [("4.1", "done"), ("4.2", "current")])
+        (path / "app.txt").write_text("dirty\n")
+        c = board.card(cfg, "GH-5")
+        self.assertEqual(c.who, board.YOU)
+        self.assertIn("1 uncommitted", c.alerts)
+        self.assertIn("GH-5", board.render(cfg, board.cards(cfg)))
+
+
+class InboxTest(unittest.TestCase):
+    def test_dedupe_and_done(self):
+        cfg, _ = make_root()
+        a = inbox.add(cfg, "GH-1", inbox.IMPORTANT, "decide X")
+        inbox.add(cfg, "GH-1", inbox.IMPORTANT, "decide X")
+        self.assertEqual(len(inbox.open_items(cfg)), 1)
+        self.assertTrue(inbox.done(cfg, a.id))
+        self.assertEqual(inbox.open_items(cfg), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Entry point: works from any cwd, no install. Needs python3 >= 3.11.
+root="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec python3 -c 'import sys; from factory.cli import main; sys.exit(main())' "$@"

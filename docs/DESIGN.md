@@ -1,0 +1,92 @@
+# Agent factory: design
+
+A Claude Code workspace that takes a ticket from plan to merge with as little attention from the owner as possible.
+Goals, in order: **quality is never traded**, **low cognitive load** (the owner is interrupted only for decisions that
+are theirs), **low cost** (scripts first, the cheapest model that can do the job, LLM runs only on real events).
+
+## Pieces
+
+| Piece | What | Where |
+|---|---|---|
+| Config | one `factory.toml` per workspace: owner, tracker, host, repos, budgets | `factory.toml` (gitignored), `factory.example.toml` |
+| Python core | stdlib only (3.11+), one CLI: `bin/factory <group> <cmd>` | `factory/` |
+| Tracker adapters | Jira, GitHub Issues: read ticket, children, status, comment | `factory/tracker/` |
+| Host adapters | Bitbucket, GitHub: PR for branch, threads, reply/resolve, comment, pipeline status/log/rerun | `factory/host/` |
+| Review gate | headless reviewer per commit, rules from the default branch, findings carried round to round, stamps | `factory/gate/review.py` |
+| Suite | full test suite from config, stamps a green HEAD | `factory/gate/suite.py` |
+| Push guard | git `pre-push` hook in every ticket checkout (only blocks when run by Claude) + PreToolUse hook that blocks bypasses | `factory/gate/prepush.py`, `factory/gate/guard.py` |
+| Babysitter | unattended daemon: polls for free, starts a headless worker only on a real event | `factory/babysitter/` |
+| Inbox | what needs the owner: `important` items notify, `info` items wait in the pane | `.factory/inbox.jsonl` |
+| Board | JSON snapshot per ticket for the side pane | `factory/board.py` |
+| Ticket skill | interactive flow: ticket → checkout → plan → implement → gate → push → hand over | `.claude/skills/ticket/` |
+| Project pack | per-project lessons, generated tools, reviewer rules, QA notes | `project/` |
+
+## Ticket layout
+
+```
+tickets/<KEY>-<slug>/<repo>/     one fresh clone per repo the ticket touches
+notes/<KEY>/                     ticket.md decisions.md plan.md progress.md
+notes/<KEY>/review/<repo>/       round-N.json, replies.json, pr-threads.json, posted.json
+notes/<KEY>/state/<repo>.json    babysitter state per repo (flock + atomic write)
+notes/<KEY>/worker.log           one line per babysitter job (summary, cost)
+```
+
+Everything per repo is keyed by repo name: a ticket that touches two repos never mixes their PRs, findings or notes.
+
+## Push rule
+
+A commit may be pushed by Claude only when `<git common dir>/factory-stamps/review/<sha>` (gate CLEAN) and
+`.../suite/<sha>` (full suite green) exist for **every sha being pushed** (the pre-push hook reads the real refs from
+git, so `cd x && git push`, `bash -c`, `git -C "$R"` all hit it). Force pushes and remote deletes are refused.
+The hook only acts when `CLAUDECODE=1` is in the environment: the owner pushes from their own terminal freely.
+`guard.py` (PreToolUse) blocks the bypasses: `--no-verify`, `core.hooksPath`, editing `.git/hooks`, writing stamps.
+
+## Babysitter
+
+One daemon per workspace (`fcntl.flock` on `.factory/daemon.lock`: no heartbeat, the lock dies with the process).
+Each tick, per ticket repo, for free (git + REST):
+
+| Event | Action | Model |
+|---|---|---|
+| new/changed PR threads | worker `comments`: fix or answer, gate, suite, push, reply | `babysitter.model` |
+| failed pipeline on HEAD | worker `build`: fix, or rerun once when flaky/infra | `babysitter.model` |
+| conflicts with default branch | worker `conflicts`: merge, resolve both intents, test, gate, suite, push | `babysitter.model` |
+| behind default branch (daily) | script merges and pushes when clean; conflict → `conflicts` job | none |
+| PR merged | worker `merged`: draft the tracker comment (criteria → tests) | `babysitter.cheap_model` |
+| ticket done/dropped in tracker | stop watching | none |
+| stalled pre-PR ticket (opt-in) | worker `resume` | `babysitter.model` |
+
+A ticket is skipped while an interactive session works on it (`notes/<KEY>/.active` touched by a PostToolUse hook
+within `babysitter.idle_minutes`), while its worker runs (`notes/<KEY>/.worker.lock` held), or with uncommitted or
+unpushed work. An event is marked handled only when the worker succeeded; a failed worker is retried once, then goes
+to the inbox as `important`. Each job has `--max-budget-usd`; a daily budget pauses all jobs and raises one item.
+
+## Side pane (ticket board)
+
+A Claude Code mod beside the chat, fed by `factory board --json` (no LLM). Layout:
+
+```
+⏳ ▾ 6037 Ready for review…group-proforma        ← who must act: 👉 you · 🔄 working (session/worker/CI) · ⏳ others · ✔ approved
+      ✓ 1 Setup                                      steps: ✓ done · ▶ current · · open · ! needs action · - skipped
+      ✓ 4 Implement
+        ✓ 4.1 proforma lets group row through (548be…)   sub-steps from progress.md, with commit sha
+      ▶ 10 Hand over to babysitter
+      ci #698 ok                                     latest pipeline of the branch
+👉 ▾ 6388 Ready to Imp…prepayment-fields
+      ...
+      5 uncommitted                                  alerts in red: dirty tree, open questions, inbox items
+      ⚑ answer grilling question
+  ▸ Unassigned (2)                                   folded groups: tickets assigned to others / nobody
+updated 10:46 · /tickets · 👉 you · 🔄 working · ⏳ others · ✔ approved
+```
+
+Ordering: 👉 first, then 🔄, ⏳, ✔. One click on a ticket copies its resume command.
+
+## Cost rules
+
+- Polling, merges, pushes, posting replies, suite runs: scripts, never an LLM.
+- Worker = one fresh `claude -p` per event, no session persistence, its own budget cap.
+- Gate: first round full review on `review.full_model`, later rounds re-check only the delta on `review.delta_model`.
+- Every job's cost lands in `.factory/costs.jsonl`; `factory cost` reports per job type and per ticket.
+- Self-improving: the retro step turns repeated mechanical work into a script under `project/tools/` (with a test) and
+  a lesson in `project/lessons.md`, so the next ticket does it for free.

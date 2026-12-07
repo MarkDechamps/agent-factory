@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["blocking", "minor_only", "clean"],
+      "description": "blocking: at least one blocking finding; minor_only: only non-blocking findings; clean: no findings"
+    },
+    "blocking_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of blocking findings among the new findings and the earlier items still OPEN"
+    },
+    "coverage": {
+      "type": "string",
+      "description": "Markdown: spec coverage table + 'Not in the ticket' table (or the one-line no-spec note)"
+    },
+    "findings": {
+      "type": "array",
+      "description": "NEW findings only, most severe first. Earlier items still open go in prior, not here.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "severity": {"type": "string", "enum": ["blocking", "major", "minor", "followup"]},
+          "path": {"type": "string", "description": "repo-relative path"},
+          "line": {"type": "integer"},
+          "text": {"type": "string", "description": "defect + failure scenario or cleaner alternative, 1-4 sentences"}
+        },
+        "required": ["severity", "path", "line", "text"]
+      }
+    },
+    "prior": {
+      "type": "array",
+      "description": "One entry per earlier item in the earlier-findings file",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string"},
+          "status": {"type": "string", "enum": ["FIXED", "ANSWERED", "OPEN"]},
+          "note": {"type": "string", "description": "why: what changed, or why the reply does / does not convince"}
+        },
+        "required": ["id", "status", "note"]
+      }
+    }
+  },
+  "required": ["verdict", "blocking_count", "coverage", "findings", "prior"]
+}

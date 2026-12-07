@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Desktop notification for important inbox items. Text on stdin. WSL → Windows balloon, Linux → notify-send, macOS → osascript.
+text=$(head -c 400)
+title="Agent factory"
+if grep -qi microsoft /proc/version 2>/dev/null && command -v powershell.exe >/dev/null; then
+  esc=${text//\'/\'\'}
+  (powershell.exe -NoProfile -WindowStyle Hidden -Command "Add-Type -AssemblyName System.Windows.Forms; \$n = New-Object System.Windows.Forms.NotifyIcon; \$n.Icon = [System.Drawing.SystemIcons]::Information; \$n.Visible = \$true; \$n.ShowBalloonTip(15000, '$title', '$esc', 'Info'); Start-Sleep 16; \$n.Dispose()" >/dev/null 2>&1 &)
+elif command -v notify-send >/dev/null; then
+  notify-send "$title" "$text"
+elif command -v osascript >/dev/null; then
+  osascript -e "display notification \"${text//\"/\\\"}\" with title \"$title\""
+fi
+exit 0

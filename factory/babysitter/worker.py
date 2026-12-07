@@ -1,0 +1,202 @@
+"""One babysitter job for one ticket repo, as a fresh headless Claude run (nothing carried between jobs).
+
+python3 -m factory.babysitter.worker <job> <repo path> [--arg NAME=VALUE ...] [--mark FIELD=VALUE ...] [--dry-run]
+
+Holds notes/<KEY>/.worker.lock for the whole run, so the daemon never starts a second worker on the ticket.
+On success: the --mark fields go into the repo's state file (the event counts as handled), questions go to the inbox.
+On failure: state.failures[<job>] += 1; the daemon retries once, then raises an important inbox item.
+Exit: 0 done, 3 worker failed, 4 another worker holds the ticket.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from string import Template
+
+from .. import costs, inbox, workspace
+from ..config import Config, load
+from ..util import current_branch, expand, git_ok, json_update, locked
+
+PROMPTS = Path(__file__).parent / "prompts"
+JOBS = ("comments", "build", "conflicts", "merged", "resume")
+TIMEOUT = {"resume": 4 * 3600}
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "summary": {"type": "string", "description": "what you did, 1-3 lines"},
+        "pushed": {"type": "string", "description": "short sha pushed, or empty"},
+        "questions": {"type": "array", "items": {"type": "string"},
+                      "description": "what the owner must decide; each self-contained"},
+    },
+    "required": ["summary", "pushed", "questions"],
+}
+
+# Guardrails against mistakes and prompt injection (not a sandbox: the pre-push hook is the hard gate).
+DENY = [
+    "WebFetch", "WebSearch",
+    "Bash(curl*)", "Bash(wget*)", "Bash(nc *)", "Bash(ncat*)", "Bash(ssh*)", "Bash(scp*)", "Bash(sftp*)",
+    "Bash(printenv*)", "Bash(env)", "Bash(env *)", "Bash(gh *)",
+    "Bash(git*push*--force*)", "Bash(git*push* -f*)", "Bash(git*push*+*)", "Bash(git*push*--delete*)",
+    "Bash(git*--no-verify*)", "Bash(git*reset --hard*)", "Bash(git*rebase*)", "Bash(git*merge *)",
+    "Bash(rm -rf*)",
+    "Read(**/.env)", "Read(**/*.token)", "Bash(*.token*)", "Bash(*/.env*)",
+]
+
+
+def model_for(cfg: Config, job: str) -> str:
+    return cfg.babysitter.cheap_model if job == "merged" else cfg.babysitter.model
+
+
+def secret_denies(cfg: Config, co: workspace.Checkout) -> list[str]:
+    paths = [cfg.tracker.token_file, cfg.host.token_file, str(cfg.root / "factory.toml")]
+    paths += [spec.split(":", 1)[0] for spec in cfg.repo(co.repo_name).copy_files]
+    out = []
+    for p in filter(None, paths):
+        full = expand(p)
+        out += [f"Read({full})", f"Bash(*{Path(full).name}*)"]
+    # copied secret files inside the clone
+    out += [f"Read({co.path}/{spec.split(':', 1)[1]})" for spec in cfg.repo(co.repo_name).copy_files if ":" in spec]
+    return out
+
+
+def prompt(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str]) -> str:
+    repo = cfg.repo(co.repo_name)
+    notes = workspace.notes(cfg, co.key)
+    branch = current_branch(co.path)
+    review = workspace.review_dir(cfg, co.key, co.repo_name)
+    values = {
+        "key": co.key, "repo": str(co.path), "repo_name": co.repo_name, "branch": branch,
+        "default_branch": repo.default_branch, "notes": str(notes), "owner": cfg.owner.name,
+        "factory": str(cfg.root / "bin" / "factory"), "rules": str(cfg.root / ".claude/skills/ticket/rules.md"),
+        "lessons": str(cfg.root / "project/lessons.md"), "tools": str(cfg.root / "project/TOOLS.md"),
+        "max_rounds": str(cfg.review.max_rounds), "suite_exit": str(notes / f"suite-{co.repo_name}.log.exit"),
+        "test_hint": _test_hint(repo), "pr_url": args.get("pr_url", "(none yet)"),
+        "threads_file": str(review / "pr-threads.json"), "replies_file": str(review / "replies.json"),
+        "comment_file": str(notes / "merged-comment.md"), "example": str(cfg.root / "project/merged-comment-example.md"),
+        "on_origin": "yes" if git_ok(co.path, "rev-parse", "-q", "--verify", f"origin/{branch}") else "no",
+        "teammates": "", "pipeline": "", "logs": "", "diff_file": "",
+    }
+    values.update(args)
+    common = Template((PROMPTS / "common.md").read_text()).safe_substitute(values)
+    task = Template((PROMPTS / f"{job}.md").read_text()).safe_substitute(values)
+    return f"{common}\n\n{task}"
+
+
+def _test_hint(repo) -> str:
+    parts = []
+    if repo.test:
+        parts.append(f"targeted: {repo.shell(repo.test)}")
+    if repo.format_check:
+        parts.append(f"format: {repo.shell(repo.format_check)}")
+    if repo.needs_docker:
+        parts.append("integration tests need Docker; Docker down → 'questions'")
+    return "; ".join(parts) or "see the repo's CLAUDE.md"
+
+
+def claude_command(cfg: Config, co: workspace.Checkout, job: str, text: str) -> list[str]:
+    return [
+        "claude", "-p", text,
+        "--model", model_for(cfg, job),
+        "--permission-mode", "dontAsk",
+        "--allowedTools", "Read", "Edit", "Write", "Grep", "Glob", "Bash", "StructuredOutput",
+        "--disallowedTools", *DENY, *secret_denies(cfg, co),
+        "--add-dir", str(co.path),
+        "--no-session-persistence",
+        "--max-budget-usd", str(cfg.babysitter.job_budget_usd),
+        "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
+    ]
+
+
+def run_claude(cmd: list[str], cwd: Path, env: dict, out, err, timeout: int) -> int:
+    return subprocess.run(cmd, cwd=cwd, env=env, stdout=out, stderr=err, timeout=timeout).returncode
+
+
+def run_job(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str], marks: dict[str, str]) -> int:
+    notes = workspace.notes(cfg, co.key)
+    out_file = notes / f"worker-{co.repo_name}-{job}.json"
+    err_file = notes / f"worker-{co.repo_name}-{job}.stderr"
+    env = {**cfg.repo(co.repo_name).environ(), "FACTORY_WORKER": "1"}
+    started = time.time()
+    with out_file.open("w") as out, err_file.open("w") as err:
+        try:
+            rc = run_claude(claude_command(cfg, co, job, prompt(cfg, co, job, args)), cfg.root, env, out, err,
+                            TIMEOUT.get(job, 7200))
+        except subprocess.TimeoutExpired:
+            rc = 124
+    result = _parse(out_file)
+    if result:
+        costs.record(cfg, job, co.key, co.repo_name, model_for(cfg, job),
+                     result.get("total_cost_usd", 0.0), result.get("num_turns", 0))
+    so = (result or {}).get("structured_output") or {}
+    if not so.get("summary"):
+        _log(cfg, co, f"{job}: worker failed (exit {rc}, {int(time.time() - started)} s), see {out_file.name}")
+        with json_update(workspace.state_file(cfg, co.key, co.repo_name)) as st:
+            st.setdefault("failures", {})[job] = st.get("failures", {}).get(job, 0) + 1
+        return 3
+    pushed = f" [pushed {so['pushed']}]" if so.get("pushed") else ""
+    usd = (result or {}).get("total_cost_usd", 0.0)
+    _log(cfg, co, f"{job}: {' '.join(so['summary'].split())}{pushed} (${usd:.2f})")
+    for q in so.get("questions", []):
+        inbox.add(cfg, co.key, inbox.IMPORTANT, q, action=f"answer in a session: /ticket {co.key}")
+    with json_update(workspace.state_file(cfg, co.key, co.repo_name)) as st:
+        st.update(marks)
+        st.setdefault("failures", {}).pop(job, None)
+    return 0
+
+
+def _parse(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _log(cfg: Config, co: workspace.Checkout, line: str) -> None:
+    with (workspace.notes(cfg, co.key) / "worker.log").open("a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {co.repo_name} {line}\n")
+
+
+def _pairs(items: list[str]) -> dict[str, str]:
+    out = {}
+    for item in items:
+        name, sep, value = item.partition("=")
+        if not sep:
+            raise SystemExit(f"expected NAME=VALUE, got {item!r}")
+        out[name] = value
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="worker")
+    p.add_argument("job", choices=JOBS)
+    p.add_argument("repo")
+    p.add_argument("--arg", action="append", default=[])
+    p.add_argument("--mark", action="append", default=[])
+    p.add_argument("--dry-run", action="store_true", help="print the prompt and command, run nothing")
+    a = p.parse_args(argv)
+    cfg = load()
+    co = workspace.from_path(cfg, a.repo)
+    if not co:
+        print(f"worker: {a.repo} is not a ticket checkout under {cfg.tickets_dir}", file=sys.stderr)
+        return 2
+    args, marks = _pairs(a.arg), _pairs(a.mark)
+    if a.dry_run:
+        print(prompt(cfg, co, a.job, args))
+        print("\n" + " ".join(claude_command(cfg, co, a.job, "<prompt>")[3:]))
+        return 0
+    with locked(workspace.notes(cfg, co.key) / ".worker", blocking=False) as got:
+        if not got:
+            print(f"worker: another worker holds {co.key}", file=sys.stderr)
+            return 4
+        return run_job(cfg, co, a.job, args, marks)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

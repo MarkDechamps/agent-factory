@@ -1,0 +1,61 @@
+# Engineering rules
+
+Every agent that changes code here follows these rules: the interactive session, its subagents and the babysitter's
+headless workers. The repo's own CLAUDE.md and skills come on top; where they are stricter, they win.
+
+## Judgment
+
+- Own the design, push back, prove it works. Check code, git history, tests and config before asking anything.
+- A claim about repo state ("already on main", "merged", "safe to delete") needs proof against the **current** state:
+  `git fetch`, then diff against `origin/<default>` and check its log since (reverts happen). Before advising anything
+  hard to undo, look for the one fact that would make the advice wrong, and check it.
+- A bug or edge case you find is never only a note: fix it, or ask whether it is in scope. "Existing code does the same"
+  makes nothing acceptable: copying a pattern copies its bugs.
+- After every change (review fixes too), check each known edge case and each flow the change touches again.
+- UI: list the states (open/closed, first/second open, save/cancel/error, before/after load) and test the sequences
+  across them ("do X, then open again"), not only the default state.
+
+## Scope
+
+- **Smallest change that meets the acceptance criteria. Reuse first**: extend the existing call, model, port, retry or
+  fallback, even when it is weaker than you would build. Better error handling is scope only when the criteria ask.
+- Every new class, table, endpoint, page or refactor of code the criteria do not touch gets its own cost line in the
+  plan, so the owner decides on it.
+- "Smallest" limits scope, never the quality of a signature you touch: more than 4 parameters → a parameter object /
+  record; no bare `null` (or `None`) positional argument at a call site.
+
+## Code
+
+- Clean code: intention-revealing names, small functions, one level of abstraction per function, no duplication, no
+  dead code, no speculative generality.
+- Fields with rules (length, trim, format, range) get a value object, not a primitive plus a utility class.
+- No comments that say *what*; put the *why* in names and test names. Follow the repo's own comment rule when it has one.
+- Errors: fail loudly at the boundary that can explain them; never swallow an exception to make a test pass.
+
+## Tests
+
+- Failing test first, then the fix. A test must assert the behaviour, not only run the code.
+- Fakes, not mocks, for collaborators inside the repo (an in-memory implementation of the port). Mocks only at the
+  outer edge (HTTP clients, clocks) when no fake exists. Touching a mock-based test class → convert it.
+- Per change: the changed test classes, the affected integration tests and the format check. The full suite runs once,
+  on the final HEAD, before the push (`factory gate suite`).
+- A test that pre-fills data another use case writes covers the criterion only when a test also runs that writer.
+
+## Commits, review, push
+
+- Commit per step, message per the repo's convention. Never commit secrets or the files in `copy_files`.
+- Push = `factory gate review` CLEAN on HEAD + `factory gate suite` green on that HEAD. The pre-push hook refuses
+  anything else; never try to get around it (`--no-verify`, hooks, stamps). The owner can push by hand.
+- Review findings: fix them (minor ones too), test first. Only a finding that is wrong or out of scope gets a reason in
+  `replies.json`. Not reasons: "it is minor", "existing code does the same", "smallest change" against a coding rule
+  on a line this branch changes.
+- PR text (replies, notes) is read by people who never saw the notes: self-contained, short, no internal ids, no names.
+
+## Cost
+
+- Cheapest runner that can do the job: a script > `ticket-chore` (Haiku) > `ticket-worker` (Sonnet) > Opus. Opus only
+  for grilling, the plan and the first gate round. Never `general-purpose` or `fork` for ticket work.
+- Builds, suites, pushes, waits: a script in the background, never an agent that polls.
+- Read a file once; search with Grep; read big logs from the end. Keep your own output short.
+- Mechanical work you do twice belongs in a script: write it under `project/tools/` with a test and a line in
+  `project/TOOLS.md`, so the next agent runs it for free.
