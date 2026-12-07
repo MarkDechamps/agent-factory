@@ -11,8 +11,8 @@ trading away quality, and at low cost.
   hook enforces it, however the push is typed. You push by hand freely.
 - **Babysitter**: an unattended daemon watches every PR until merge. Polling is free (git + REST); a headless worker
   starts only for a real event: new review threads, failed CI, conflicts, a merge that needs a hand-over comment.
-- **Inbox + side pane**: you are interrupted only for decisions that are yours (desktop notification); everything else
-  waits in the ticket-board pane.
+- **Inbox + side pane**: what needs you waits in the ticket-board pane and the session-start summary, decisions that
+  are yours first.
 - **Self-improving**: each ticket's retro turns repeated mechanical work into scripts under `project/tools/` and
   environment facts into `project/lessons.md`.
 

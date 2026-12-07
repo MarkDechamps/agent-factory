@@ -78,12 +78,8 @@ def toml_text(a: argparse.Namespace) -> str:
     for spec in a.repo:
         r = parse_repo(spec)
         lines += ["", "[[repos]]"] + [f"{k} = {q(v)}" for k, v in r.items()]
-    lines += ["", "[babysitter]", f"notify = {q(a.notify or default_notify())}", ""]
+    lines += [""]
     return "\n".join(lines)
-
-
-def default_notify() -> str:
-    return str(ROOT / "bin" / "notify")
 
 
 class Checks:
@@ -163,8 +159,6 @@ def run_checks() -> int:
             c.check(f"{r.name}: Docker", lambda: subprocess.run(["docker", "info"], capture_output=True,
                                                                  timeout=30).returncode == 0,
                     "start Docker (only needed while implementing)", "WARN")
-    if not cfg.babysitter.notify:
-        c.line("WARN", "no notify command", "important inbox items only show in the pane and at session start")
     write_local_settings()
     print()
     print("setup: done" if not c.failed else "setup: fix the FAIL lines and run setup.py again")
@@ -203,7 +197,6 @@ def main() -> int:
     p.add_argument("--bb-token-file", default="~/.bitbucket.token")
     p.add_argument("--repo", action="append", default=[],
                    help="name=..,url=..,branch=main,suite='..',test='..',format='..',route='[BE]|backend',docker=1")
-    p.add_argument("--notify", default="", help="command for important items, text on stdin")
     a = p.parse_args()
     toml = ROOT / "factory.toml"
     if not toml.exists():

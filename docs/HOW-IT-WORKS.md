@@ -107,9 +107,8 @@ stops trying and tells you.
 
 Everything that needs you goes into an inbox (`bin/factory inbox`). There are two levels.
 
-Important items trigger a desktop notification. That covers questions only you can answer (a business or scope decision
-a worker ran into), a job that failed twice, and the daily budget running out. On WSL the notification is a Windows
-balloon, on Linux `notify-send`, on macOS a system notification.
+Important items come first in the pane and in the session-start summary. They cover questions only you can answer (a
+business or scope decision a worker ran into), a job that failed twice, and the daily budget running out.
 
 Info items wait quietly: a drafted tracker comment ready to post, teammates who pushed commits on your PR (worth a
 retro), a ticket that is done in the tracker while its clone is still here, and anything the daily reconcile found.

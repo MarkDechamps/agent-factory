@@ -16,7 +16,7 @@ are theirs), **low cost** (scripts first, the cheapest model that can do the job
 | Suite | full test suite from config, stamps a green HEAD | `factory/gate/suite.py` |
 | Push guard | git `pre-push` hook in every ticket checkout (only blocks when run by Claude) + PreToolUse hook that blocks bypasses | `factory/gate/prepush.py`, `factory/gate/guard.py` |
 | Babysitter | unattended daemon: polls for free, starts a headless worker only on a real event | `factory/babysitter/` |
-| Inbox | what needs the owner: `important` items notify, `info` items wait in the pane | `.factory/inbox.jsonl` |
+| Inbox | what needs the owner: `important` items first, `info` items after, in the pane and at session start | `.factory/inbox.jsonl` |
 | Board | JSON snapshot per ticket for the side pane | `factory/board.py` |
 | Ticket skill | interactive flow: ticket → checkout → plan → implement → gate → push → hand over | `.claude/skills/ticket/` |
 | Project pack | per-project lessons, generated tools, reviewer rules, QA notes | `project/` |

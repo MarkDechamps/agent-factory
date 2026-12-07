@@ -67,4 +67,3 @@ daily_budget_usd = 20.0                # all workers together; reached → jobs 
 idle_minutes = 30                      # a ticket an interactive session touched this recently is left alone
 sync_hours = 24                        # merge the default branch into pushed ticket branches this often
 resume = false                         # continue stalled pre-PR tickets headless
-notify = "bin/notify"                  # command for important inbox items, text on stdin (bin/notify: WSL, Linux, macOS)

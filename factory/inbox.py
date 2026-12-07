@@ -1,9 +1,7 @@
-"""What needs the owner. `important` items run the notify command once; `info` items wait in the pane and the session-start
-summary. Stored as .factory/inbox.jsonl (append-only events: add / done), so writers never rewrite each other's lines."""
+"""What needs the owner. `important` items come first in the pane and the session-start summary; `info` items follow. Stored as .factory/inbox.jsonl (append-only events: add / done), so writers never rewrite each other's lines."""
 from __future__ import annotations
 
 import hashlib
-import subprocess
 import time
 from dataclasses import dataclass
 
@@ -43,7 +41,7 @@ def open_items(cfg: Config, key: str | None = None) -> list[Item]:
 
 
 def add(cfg: Config, key: str, level: str, text: str, action: str = "") -> Item:
-    """Add an item unless the same one is still open. Important items notify the owner once."""
+    """Add an item unless the same one is still open."""
     iid = item_id(key, text)
     for existing in open_items(cfg, key):
         if existing.id == iid:
@@ -51,8 +49,6 @@ def add(cfg: Config, key: str, level: str, text: str, action: str = "") -> Item:
     item = Item(iid, key, level, text, action, time.time())
     append_jsonl(_path(cfg), {"event": "add", "id": iid, "key": key, "level": level, "text": text,
                               "action": action, "ts": item.created})
-    if level == IMPORTANT:
-        notify(cfg, f"{key + ': ' if key else ''}{text}")
     return item
 
 
@@ -62,13 +58,3 @@ def done(cfg: Config, iid: str) -> bool:
     append_jsonl(_path(cfg), {"event": "done", "id": iid, "ts": time.time()})
     return True
 
-
-def notify(cfg: Config, text: str) -> None:
-    command = cfg.babysitter.notify
-    if not command:
-        return
-    try:
-        subprocess.run(["bash", "-c", command], input=text[:500], text=True, timeout=20, cwd=cfg.root,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        pass

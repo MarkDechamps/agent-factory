@@ -96,7 +96,6 @@ class Babysitter:
     idle_minutes: int = 30
     sync_hours: int = 24
     resume: bool = False
-    notify: str = ""
 
 
 @dataclass(frozen=True)

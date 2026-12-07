@@ -32,7 +32,7 @@ def make_root(repos: tuple[str, ...] = ("api",), **babysitter) -> tuple[Config, 
         "host": {"type": "github", "bots": ["review-bot"]},
         "repos": [{"name": n, "clone_url": str(origins / f"{n}.git"), "default_branch": "main", "suite": "true"}
                   for n in repos],
-        "babysitter": {"notify": "", **babysitter},
+        "babysitter": {**babysitter},
     }
     return parse(raw, root), root
 

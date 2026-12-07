@@ -62,7 +62,5 @@ Your server is the host name in the address bar when you open a repository in th
 
 ## Limits
 
-- No desktop notifications: `bin/notify` cannot reach the host from the container. Important inbox items still show in
-  the pane and at session start.
 - On Windows, keep the work in the `work` volume, not a bind mount of a Windows folder. The babysitter's lock
   (`flock`) and git are slow or unreliable on such mounts.

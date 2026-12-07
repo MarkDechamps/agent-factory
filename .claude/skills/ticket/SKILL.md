@@ -83,7 +83,7 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
 
 The babysitter watches the PR until merged, unattended: new threads, failed CI, conflicts, the daily default-branch
 merge, and the tracker comment draft after merge. What needs the owner lands in the inbox (`bin/factory inbox`) and the
-side pane; important items also notify. Answer them with the user, record the answer in `decisions.md`, then
+side pane, important items first. Answer them with the user, record the answer in `decisions.md`, then
 `bin/factory inbox done <id>`.
 
 Merged and the tracker comment posted (`bin/factory tracker post-comment <KEY> notes/<KEY>/merged-comment.md`, only
