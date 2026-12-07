@@ -30,17 +30,31 @@ database "Ticket clone" as clone
 database "Notes\nnotes/<KEY>/" as notes
 database "Inbox" as inbox
 
-user --> session : decisions,\napprovals
-tracker --> session : ticket text
-session --> clone : commits
-session --> notes : plan, progress
-session --> host : push + PR notes
-host --> baby : threads, CI, merge
-baby --> clone : fixes, merges
-baby --> host : pushes, replies
-baby --> inbox : questions, drafts
-inbox --> user : important first
-notes --> tracker : merged comment\n(after your yes)
+user --> session : <b>1</b> ticket key,\ndecisions, approvals
+tracker --> session : <b>2</b> ticket text
+session --> notes : <b>3</b> plan, progress
+session --> clone : <b>4</b> commits
+session --> host : <b>5</b> push + PR notes
+host --> baby : <b>6</b> threads, CI, merge
+baby --> clone : <b>7</b> fixes, merges
+baby --> host : <b>8</b> pushes, replies
+baby --> inbox : <b>9</b> questions, drafts
+inbox --> user : <b>10</b> important first
+notes --> tracker : <b>11</b> merged comment\n(after your yes)
+
+legend bottom
+  <b>1</b>  You start /ticket <KEY>, answer the grilling, approve the plan and the push.
+  <b>2</b>  The session reads the ticket, its parent and children from the tracker.
+  <b>3</b>  Decisions, plan and progress are written to notes/<KEY>/.
+  <b>4</b>  Workers commit each plan step (test first) in the ticket clone.
+  <b>5</b>  After review gate + full suite stamps and your yes: push and post PR notes.
+  <b>6</b>  The babysitter polls the PR: review threads, CI runs, conflicts, merge state.
+  <b>7</b>  Its workers fix comments, CI and conflicts in the clone, or merge the default branch.
+  <b>8</b>  They push (through the same gate) and reply to review threads.
+  <b>9</b>  What only you can decide, and drafts to approve, land in the inbox.
+  <b>10</b> The inbox reaches you at session start and in the side pane.
+  <b>11</b> After merge, the drafted comment goes to the tracker once you say yes.
+endlegend
 @enduml
 
 @startuml ticket-dataflow-session
@@ -52,6 +66,7 @@ skinparam ParticipantBorderColor #4A6FA5
 skinparam DatabaseBackgroundColor #FFF6DD
 skinparam DatabaseBorderColor #B8860B
 hide footbox
+autonumber "<b>0"
 
 actor Developer as user
 participant "Session\n(orchestrator)" as S
@@ -127,19 +142,34 @@ database "Ticket clone" as clone
 database "Inbox" as inbox
 database "merged-comment.md" as comment
 
-host --> poll : threads, CI, conflicts, state
-tracker --> poll : status, assignee
-poll --> fix : event
-poll --> merge : branch behind
-poll --> merged : PR merged
+tracker --> poll : <b>1</b> status, assignee
+host --> poll : <b>2</b> threads, CI,\nconflicts, PR state
+poll --> fix : <b>3</b> event
+fix --> clone : <b>4</b> fix\n(gate + suite)
+fix --> host : <b>5</b> push, replies
+poll --> merge : <b>6</b> branch behind
+merge --> host : <b>7</b> push
+poll --> merged : <b>8</b> PR merged
+merged --> comment : <b>9</b> criteria -> tests
+fix --> inbox : <b>10</b> question /\nfailed twice
+comment --> inbox : <b>11</b> draft ready
+inbox --> user : <b>12</b> important first
+user --> tracker : <b>13</b> post comment\n(after your yes)
 
-fix --> clone : fix (gate + suite)
-fix --> host : push, replies
-merge --> host : push
-merged --> comment : criteria -> tests
-
-fix --> inbox : question / failed twice
-comment --> inbox : draft ready
-inbox --> user
-user --> tracker : post comment (yes)
+legend bottom
+  <b>1</b>  Tickets done or dropped in the tracker are no longer watched.
+  <b>2</b>  Every 3 minutes: git + host REST API, no model. Skipped while you or a worker work on the ticket.
+  <b>3</b>  New threads start a comments worker, failed CI a build worker, a conflict a conflicts worker,
+      a stalled ticket (plan approved, Next: set) a resume worker.
+  <b>4</b>  The worker fixes in the clone; the review gate and full suite must stamp the new HEAD.
+  <b>5</b>  It pushes and posts its thread replies (or reruns CI once for a known flaky failure).
+  <b>6</b>  Once a day, a branch behind the default branch...
+  <b>7</b>  ...gets it merged in by a script and pushed, when there are no conflicts.
+  <b>8</b>  A merged PR starts the merged worker.
+  <b>9</b>  It drafts merged-comment.md: each acceptance criterion and the tests that prove it.
+  <b>10</b> Business or scope questions, unsure merges, jobs that failed twice, budget out.
+  <b>11</b> The tracker comment draft is ready to review.
+  <b>12</b> Important items first, at session start and in the side pane.
+  <b>13</b> You approve; the session posts the comment and can close the ticket.
+endlegend
 @enduml
