@@ -1,7 +1,27 @@
 #!/usr/bin/env bash
-# First start: clone the factory into the work volume. Every start: gh as git credential helper (HTTPS clone URLs),
-# and the babysitter when the factory is set up. Then run the command (default: stay up).
+# Every start: the CA bundle (system CAs + /certs/*.crt, also into each JDK under ~/.toolchains), the factory clone on
+# first start, gh as git credential helper (HTTPS clone URLs), and the babysitter once the factory is set up.
+# Then run the command (default: stay up).
 set -euo pipefail
+
+bundle=${FACTORY_CA_BUNDLE:-$HOME/.cache/factory/ca-bundle.crt}
+mkdir -p "$(dirname "$bundle")"
+cat /etc/ssl/certs/ca-certificates.crt > "$bundle.tmp"
+shopt -s nullglob
+extra=(/certs/*.crt /certs/*.pem)
+for crt in "${extra[@]}"; do cat "$crt" >> "$bundle.tmp"; echo >> "$bundle.tmp"; done
+mv "$bundle.tmp" "$bundle"
+for keytool in "$HOME"/.toolchains/java-*/bin/keytool; do
+  cacerts=$(dirname "$(dirname "$keytool")")/lib/security/cacerts
+  for crt in "${extra[@]}"; do
+    alias="factory-$(basename "${crt%.*}")"
+    "$keytool" -list -cacerts -storepass changeit -alias "$alias" >/dev/null 2>&1 ||
+      "$keytool" -importcert -noprompt -keystore "$cacerts" -storepass changeit -alias "$alias" -file "$crt" >/dev/null 2>&1 ||
+      echo "entrypoint: could not add $crt to $cacerts"
+  done
+done
+shopt -u nullglob
+[ ${#extra[@]} -eq 0 ] || echo "entrypoint: trusting ${#extra[@]} extra CA certificate(s) from docker/certs"
 dir=/work/agent-factory
 if [ ! -d "$dir/.git" ]; then
   git clone --quiet /opt/agent-factory "$dir"

@@ -15,6 +15,7 @@
   factory reconcile [--live] [--fix]                   drift between tracker, PR state and disk (no LLM)
   factory cost [days]                                  headless spend per job type and ticket
   factory wait <file> [--timeout S]                    wait until a file exists and print it (e.g. suite exit code)
+  factory toolchain <repo> [--dir D]                   install the repo's JDK/Node/Maven under ~/.toolchains (no root)
   factory hook session-start|activity                  Claude Code hooks
 """
 from __future__ import annotations
@@ -196,6 +197,9 @@ def main(argv: list[str] | None = None) -> int:
             return _cost(rest)
         if group == "wait":
             return _wait(rest)
+        if group == "toolchain":
+            from .toolchain import main as m
+            return m(rest)
         if group == "hook":
             from .hooks import main as m
             return m(rest)

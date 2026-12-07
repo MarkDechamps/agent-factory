@@ -15,9 +15,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -27,8 +29,10 @@ if sys.version_info < (3, 11):
     sys.exit("setup: Python 3.11 or newer is needed (tomllib)")
 
 from factory.config import ConfigError, expand, load  # noqa: E402
+from factory import toolchain  # noqa: E402
 from factory.util import github_server  # noqa: E402
 
+CERTS_HINT = "docker/certs/ (Docker) or the system CA store"
 REPO_KEYS = {"name": "name", "url": "clone_url", "branch": "default_branch", "suite": "suite", "test": "test",
              "format": "format_check", "route": "route", "prelude": "prelude", "docker": "needs_docker"}
 
@@ -55,28 +59,62 @@ def parse_repo(spec: str) -> dict:
     return out
 
 
+def url_host(url: str) -> str:
+    """Host of a clone URL: git@h:o/r.git, ssh://git@h/o/r, https://[user@]h/o/r."""
+    m = re.match(r"^(?:[a-z+]+://)?(?:[^@/]+@)?([^:/]+)", url.strip())
+    return m.group(1).lower() if m else ""
+
+
+def default_github_server(a: argparse.Namespace) -> str:
+    """--github-server, else $GH_HOST, else the host of the first clone URL."""
+    if a.github_server:
+        return github_server(a.github_server)
+    if os.environ.get("GH_HOST"):
+        return github_server(os.environ["GH_HOST"])
+    hosts = [url_host(parse_repo(spec)["clone_url"]) for spec in a.repo]
+    return hosts[0] if hosts and hosts[0] else "github.com"
+
+
+def add_toolchains(repos: list[dict]) -> None:
+    """Install each repo's JDK/Node/Maven under ~/.toolchains and source it in the repo's prelude."""
+    for r in repos:
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                src = toolchain.shallow_clone(r["clone_url"], r.get("default_branch", "main"), Path(tmp) / r["name"])
+                needed = toolchain.setup_repo(r["name"], src)
+        except Exception as e:  # no clone access or no download yet: the checks report it later
+            print(f"setup: {r['name']}: toolchain not installed now ({type(e).__name__}: {str(e)[:160]})")
+            continue
+        if needed:
+            line = toolchain.prelude_line(r["name"])
+            r["prelude"] = f"{line} && {r['prelude']}" if r.get("prelude") else line
+            print(f"setup: {r['name']}: installed {', '.join(f'{t} {v}' for t, v in needed.items())}")
+
+
 def toml_text(a: argparse.Namespace) -> str:
     name = a.owner_name or git_value("user.name").split(" ")[0]
     display = a.display_name or [git_value("user.name")]
     email = a.email or git_value("user.email")
+    server = default_github_server(a)
+    repos = [parse_repo(spec) for spec in a.repo]
+    add_toolchains(repos)
     lines = ["# Written by setup.py; edit freely. Reference: factory.example.toml", "",
              "[owner]", f"name = {q(name)}", f"display_names = {q(display)}", f"email = {q(email)}", "",
              "[tracker]", f"type = {q(a.tracker)}"]
     if a.tracker == "github":
-        lines += [f"server = {q(a.github_server)}", f"repo = {q(a.tracker_repo)}", f"key_prefix = {q(a.key_prefix)}",
+        lines += [f"server = {q(server)}", f"repo = {q(a.tracker_repo)}", f"key_prefix = {q(a.key_prefix)}",
                   f"token_file = {q(a.gh_token_file)}"]
     else:
         lines += [f"url = {q(a.jira_url)}", f"project = {q(a.jira_project)}", f"email = {q(a.jira_email or email)}",
                   f"token_file = {q(a.jira_token_file)}", 'write = "manual"']
     lines += ["", "[host]", f"type = {q(a.host)}"]
     if a.host == "github":
-        lines += [f"server = {q(a.github_server)}", f"token_file = {q(a.gh_token_file)}"]
+        lines += [f"server = {q(server)}", f"token_file = {q(a.gh_token_file)}"]
     else:
         lines += [f"workspace = {q(a.bb_workspace)}", f"email = {q(a.bb_email or email)}",
                   f"token_file = {q(a.bb_token_file)}"]
     lines += ["bots = []"]
-    for spec in a.repo:
-        r = parse_repo(spec)
+    for r in repos:
         lines += ["", "[[repos]]"] + [f"{k} = {q(v)}" for k, v in r.items()]
     lines += [""]
     return "\n".join(lines)
@@ -95,6 +133,9 @@ class Checks:
         try:
             result = fn()
         except Exception as e:  # each check reports its own failure; setup goes on with the next
+            if "CERTIFICATE_VERIFY_FAILED" in str(e):
+                hint = (f"a proxy or firewall replaces TLS certificates: put its CA certificate (.crt) in {CERTS_HINT} "
+                        "and restart")
             self.line(level_on_fail, what, f"{hint} ({type(e).__name__}: {str(e)[:160]})")
             return None
         if result is False:
@@ -145,6 +186,12 @@ def run_checks() -> int:
                 "the token needs PR read/write and CI read/write on this repo")
         for k, v in r.env.items():
             c.check(f"{r.name}: {k}={v}", lambda v=v: Path(expand(v)).exists(), "fix the path in [[repos]] env")
+        tc = toolchain.prelude_path(r.name)
+        if not tc.exists():
+            c.line("WARN", f"{r.name}: toolchain not checked", f"run `bin/factory toolchain {r.name}` once clone access works")
+        elif tc.read_text().count("export") and toolchain.prelude_line(r.name) not in r.prelude:
+            c.line("WARN", f"{r.name}: toolchain not used",
+                   f'add `{toolchain.prelude_line(r.name)} && ` in front of prelude in [[repos]] {r.name}')
         if r.prelude:
             c.check(f"{r.name}: prelude", lambda r=r: subprocess.run(["bash", "-c", r.prelude], capture_output=True,
                                                                       timeout=60).returncode == 0,
@@ -186,8 +233,8 @@ def main() -> int:
     p.add_argument("--tracker-repo", default="", help="github tracker: owner/name of the issues repo")
     p.add_argument("--key-prefix", default="GH")
     p.add_argument("--gh-token-file", default="", help="empty = gh CLI login")
-    p.add_argument("--github-server", default="github.com",
-                   help="github.com, <name>.ghe.com (Enterprise Cloud with data residency) or a GHE Server host")
+    p.add_argument("--github-server", default="",
+                   help="github.com, <name>.ghe.com or a GHE Server host; default $GH_HOST, else the first clone URL's host")
     p.add_argument("--jira-url", default="")
     p.add_argument("--jira-project", default="")
     p.add_argument("--jira-email", default="")

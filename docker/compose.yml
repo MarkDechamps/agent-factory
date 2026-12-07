@@ -3,6 +3,7 @@
 #   docker compose -f docker/compose.yml exec factory bash      (then: cd agent-factory && claude --plugin-dir mod)
 # Logins (claude, gh) and the work (tickets, notes, factory.toml, .factory) live in named volumes: they survive
 # rebuilds and restarts. Docker Desktop restarts the container at login, and the entrypoint restarts the babysitter.
+# Proxy CA certificates: drop *.crt files in docker/certs/ and restart; no rebuild.
 name: agent-factory
 services:
   factory:
@@ -19,13 +20,30 @@ services:
     environment:
       GH_HOST: ${GH_HOST:-github.com}         # your GitHub server, e.g. acme.ghe.com
       TZ: ${TZ:-Europe/Brussels}
+      # Tests that start containers (Testcontainers) use the separate engine below, never the laptop's Docker.
+      DOCKER_HOST: tcp://docker:2375
+      TESTCONTAINERS_HOST_OVERRIDE: docker
     volumes:
-      - home:/home/node                       # ~/.claude, ~/.config/gh, token files
+      - home:/home/node                       # ~/.claude, ~/.config/gh, token files, ~/.toolchains
       - work:/work                            # the factory checkout and its tickets
-      # Repos with needs_docker = true (Testcontainers): uncomment. This hands the agent the host's Docker, which
-      # is as much as root on the Docker VM: the container is then no longer a sandbox for it.
-      # - /var/run/docker.sock:/var/run/docker.sock
-      # Testcontainers then also needs TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal under environment.
+      - ./certs:/certs:ro                     # a corporate proxy's CA certificates (*.crt); restart to apply
+    depends_on: [docker]
+
+  # A Docker engine of its own for test containers (Docker-in-Docker). Privileged, but it only reaches its own
+  # containers and the work volume, not the laptop's Docker or files. Reachable only from the factory container.
+  docker:
+    image: docker:dind
+    privileged: true
+    restart: unless-stopped
+    environment:
+      DOCKER_TLS_CERTDIR: ""                  # plain TCP on the internal network; the port is not published
+    # Trust docker/certs too, so image pulls work behind a TLS-inspecting proxy.
+    entrypoint: ["sh", "-c", "cp /certs/*.crt /usr/local/share/ca-certificates/ 2>/dev/null; update-ca-certificates >/dev/null 2>&1; exec dockerd-entrypoint.sh --host=tcp://0.0.0.0:2375"]
+    volumes:
+      - work:/work                            # same paths as in the factory: Testcontainers bind mounts work
+      - docker-data:/var/lib/docker           # pulled images survive restarts
+      - ./certs:/certs:ro
 volumes:
   home:
   work:
+  docker-data:

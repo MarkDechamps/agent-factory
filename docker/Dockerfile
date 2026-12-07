@@ -4,7 +4,7 @@
 FROM node:22-bookworm-slim
 
 ARG CLAUDE_CODE_VERSION=latest
-# Project toolchains the suites need, as Debian packages, e.g. "openjdk-17-jdk-headless maven".
+# Extra Debian packages. Not needed for JDK, Node or Maven: `factory toolchain` installs those per repo at setup.
 ARG EXTRA_APT=""
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -23,10 +23,10 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends gh docker-ce-cli $EXTRA_APT \
  && rm -rf /var/lib/apt/lists/*
 
-# Corporate proxy CA: drop *.crt files in docker/certs/ before building.
-COPY docker/certs/ /usr/local/share/ca-certificates/
-RUN update-ca-certificates
-ENV NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt
+# CA bundle the entrypoint builds at every start: the system CAs plus docker/certs/*.crt (a corporate proxy's CA).
+ENV FACTORY_CA_BUNDLE=/home/node/.cache/factory/ca-bundle.crt
+ENV SSL_CERT_FILE=$FACTORY_CA_BUNDLE NODE_EXTRA_CA_CERTS=$FACTORY_CA_BUNDLE GIT_SSL_CAINFO=$FACTORY_CA_BUNDLE \
+    CURL_CA_BUNDLE=$FACTORY_CA_BUNDLE
 
 # Global npm install: Claude Code cannot update itself as the node user. Rebuild the image to update.
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && npm cache clean --force
