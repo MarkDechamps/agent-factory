@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every start: the CA bundle (system CAs + /certs/*.crt, also into each JDK under ~/.toolchains), the factory clone on
+# Every start: the CA bundle (system CAs + /proxy-certs/*.crt, also into each JDK under ~/.toolchains), the factory clone on
 # first start, gh as git credential helper (HTTPS clone URLs), and the babysitter once the factory is set up.
 # Then run the command (default: stay up).
 set -euo pipefail
@@ -8,7 +8,7 @@ bundle=${FACTORY_CA_BUNDLE:-$HOME/.cache/factory/ca-bundle.crt}
 mkdir -p "$(dirname "$bundle")"
 cat /etc/ssl/certs/ca-certificates.crt > "$bundle.tmp"
 shopt -s nullglob
-extra=(/certs/*.crt /certs/*.pem)
+extra=(/proxy-certs/*.crt /proxy-certs/*.pem)
 for crt in "${extra[@]}"; do cat "$crt" >> "$bundle.tmp"; echo >> "$bundle.tmp"; done
 mv "$bundle.tmp" "$bundle"
 for keytool in "$HOME"/.toolchains/java-*/bin/keytool; do

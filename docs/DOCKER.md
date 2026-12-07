@@ -2,12 +2,17 @@
 
 Use this on a machine where you may run Docker but cannot install anything else, such as a customer laptop with
 Docker Desktop. The image holds Claude Code, `gh`, git ≥ 2.38, Python 3.11 and the Docker CLI. The container is also
-the sandbox for headless workers: they see only the two volumes below, not your laptop.
+the sandbox for headless workers: they see only the volumes below, not your laptop.
+
+Two containers run: `factory`, and `docker`, a Docker engine of its own for tests that start containers
+(Testcontainers). The test engine is privileged, but it reaches only its own containers and the `work` volume, never
+the laptop's Docker or files.
 
 | Volume | Mounted at | Holds |
 |---|---|---|
-| `home` | `/home/node` | the Claude and `gh` logins, token files, ssh keys |
+| `home` | `/home/node` | the Claude and `gh` logins, token files, JDK/Node/Maven under `~/.toolchains` |
 | `work` | `/work` | the factory checkout (`/work/agent-factory`) with `factory.toml`, tickets, notes and `.factory/` |
+| `docker-data`, `docker-certs` | test engine | its images, and the client certificate the factory uses to reach it |
 
 Both volumes survive rebuilds. The container restarts with Docker Desktop, and the entrypoint starts the babysitter
 again once `factory.toml` exists.
@@ -28,7 +33,8 @@ again once `factory.toml` exists.
    claude                                                    # log in, then /exit
    ```
 4. Start Claude in the factory with the ticket-board pane: `claude --plugin-dir mod`. On first start it runs setup.
-   Use HTTPS clone URLs (`https://<server>/<owner>/<repo>.git`) and give setup `--github-server <server>`.
+   Use HTTPS clone URLs (`https://<server>/<owner>/<repo>.git`). Setup takes the GitHub server from `$GH_HOST` or
+   the first clone URL, and installs each repo's JDK, Maven and Node (see Toolchains).
 
 Set `GH_HOST=<server>` (in a `.env` file next to `docker/compose.yml`, or in your shell) so `gh` commands and the
 entrypoint use your server by default.
@@ -45,16 +51,21 @@ entrypoint use your server by default.
 
 Your server is the host name in the address bar when you open a repository in the browser.
 
+## Toolchains
+
+The suites run in the container, so it needs each repo's build tools. `bin/factory toolchain <repo>` reads the repo
+(Gradle and Maven Java versions, `.java-version`, `.sdkmanrc`, `.nvmrc`, `package.json` engines, `.tool-versions`),
+downloads Temurin, Maven (only without `mvnw`) and Node with checksum checks into `~/.toolchains`, and writes
+`~/.toolchains/<repo>.sh`. The repo's `prelude` sources that file. Setup does all of this for new repos; rerun the
+command after a repo changes its Java or Node version. Other tools: the `EXTRA_APT` build argument (Debian packages),
+or a Dockerfile that starts `FROM agent-factory`.
+
 ## Options
 
-- **Project toolchains.** The suites run in the container, so it needs the build tools. Install Debian packages at
-  build time: `EXTRA_APT="openjdk-17-jdk-headless maven" docker compose -f docker/compose.yml build`. For anything else,
-  write a Dockerfile that starts `FROM agent-factory`.
-- **Corporate proxy.** Put the proxy's CA certificates (`*.crt`) in `docker/certs/` before building. Set
-  `HTTPS_PROXY` under `environment` in `docker/compose.yml` when the network needs one.
-- **Repos with `needs_docker = true`** (Testcontainers): uncomment the Docker socket line in `docker/compose.yml`.
-  This gives the agent the host's Docker, which is as much as root on the Docker VM, so the container no longer
-  sandboxes it.
+- **Corporate proxy.** Put the proxy's CA certificate (`*.crt`) in `docker/certs/` and restart:
+  `docker compose -f docker/compose.yml restart`. No rebuild. Both containers trust it, and so does every JDK under
+  `~/.toolchains`. Setup points here when a check fails on a certificate error. Set `HTTPS_PROXY` under `environment`
+  in `docker/compose.yml` when the network needs a proxy address.
 - **Updating.** Rebuild the image, then in the container run `git -C /work/agent-factory pull /opt/agent-factory HEAD`.
   This needs no network access. A plain `git pull` from your remote works too.
 - **Claude Code version.** The image pins nothing by default and turns the auto-updater off. Rebuild to update, or set
