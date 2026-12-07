@@ -232,3 +232,21 @@ class InboxTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReconcileTest(unittest.TestCase):
+    def test_drift_found_and_hook_fixed(self):
+        from factory import reconcile
+        from factory.util import json_update
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-8", "api", "gh-8-x")
+        with json_update(workspace.ticket_state_file(cfg, "GH-8")) as t:
+            t.update(status="Closed", category="done", assignee="Me", assignee_is_me=True)
+        (cfg.tickets_dir / "stray").mkdir()
+        texts = [f.text for f in reconcile.findings(cfg)]
+        self.assertTrue(any("still here" in t for t in texts))
+        self.assertTrue(any("pre-push hook missing" in t for t in texts))
+        self.assertTrue(any("stray" in t for t in texts))
+        done = reconcile.fix(cfg, reconcile.findings(cfg))
+        self.assertTrue(any("reinstalled" in d for d in done))
+        self.assertFalse(any("pre-push" in f.text for f in reconcile.findings(cfg)))

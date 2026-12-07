@@ -56,6 +56,7 @@ class Babysitter:
     def tick(self) -> int:
         """One pass over every checkout; returns the number of open PRs."""
         self.sync_tracker()
+        self.daily_reconcile()
         open_prs = 0
         for co in workspace.checkouts(self.cfg):
             try:
@@ -64,6 +65,22 @@ class Babysitter:
             except (ApiError, subprocess.CalledProcessError, subprocess.TimeoutExpired, gitops.MergeError) as e:
                 self.say(f"{co.key}/{co.repo_name}: {type(e).__name__}: {str(e)[:300]}")
         return open_prs
+
+    def daily_reconcile(self) -> None:
+        """Once a day: repair what is safe (hooks, stale inbox items), file the rest as info items."""
+        stamp = self.cfg.state_dir / "reconcile"
+        if stamp.exists() and time.time() - stamp.stat().st_mtime < 86400:
+            return
+        from .. import reconcile
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+        found = reconcile.findings(self.cfg)
+        if self.dry_run:
+            return
+        for line in reconcile.fix(self.cfg, found):
+            self.say(f"reconcile: {line}")
+        for f in reconcile.findings(self.cfg):
+            inbox.add(self.cfg, f.key, inbox.INFO, f.text)
 
     def sync_tracker(self, force: bool = False) -> None:
         stamp = self.cfg.state_dir / "tracker-sync"

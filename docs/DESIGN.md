@@ -36,10 +36,12 @@ Everything per repo is keyed by repo name: a ticket that touches two repos never
 ## Push rule
 
 A commit may be pushed by Claude only when `<git common dir>/factory-stamps/review/<sha>` (gate CLEAN) and
-`.../suite/<sha>` (full suite green) exist for **every sha being pushed** (the pre-push hook reads the real refs from
-git, so `cd x && git push`, `bash -c`, `git -C "$R"` all hit it). Force pushes and remote deletes are refused.
+`.../suite/<sha>` (full suite green) exist for **the tip commit of every pushed ref** (the pre-push hook reads the real refs
+from git, so `cd x && git push`, `bash -c`, `git -C "$R"` all hit it). Force pushes and remote deletes are refused.
 The hook only acts when `CLAUDECODE=1` is in the environment: the owner pushes from their own terminal freely.
 `guard.py` (PreToolUse) blocks the bypasses: `--no-verify`, `core.hooksPath`, editing `.git/hooks`, writing stamps.
+Claude Code's built-in `/ship` and `/steward` push with git hooks switched off, so `.claude/settings.json` sets
+`CLAUDE_CODE_DISABLE_SHIP=1` for every session and worker in the factory folder.
 
 ## Babysitter
 
@@ -60,6 +62,14 @@ A ticket is skipped while an interactive session works on it (`notes/<KEY>/.acti
 within `babysitter.idle_minutes`), while its worker runs (`notes/<KEY>/.worker.lock` held), or with uncommitted or
 unpushed work. An event is marked handled only when the worker succeeded; a failed worker is retried once, then goes
 to the inbox as `important`. Each job has `--max-budget-usd`; a daily budget pauses all jobs and raises one item.
+
+## Reconcile
+
+`factory reconcile` compares the tracker status, the PR state the babysitter last saw and what is on disk, without
+an LLM: tickets done in the tracker with a checkout left, merged PRs on tickets the tracker still shows as open,
+tickets assigned to someone else, missing or stale pre-push hooks (e.g. after the factory folder moved), clones still
+on the default branch with progress notes, missing `copy_files`, stray folders. `--fix` repairs the safe ones (hooks,
+stale inbox items). The babysitter runs it once a day and files the rest as info items.
 
 ## Side pane (ticket board)
 
