@@ -43,6 +43,7 @@ When the hook says AGENT FACTORY NOT SET UP:
 | `bin/factory` | the one CLI for sessions, workers, hooks and the pane (`bin/factory` without args lists commands) |
 | `factory/` | Python core (stdlib only): tracker and host adapters, gate, babysitter, board |
 | `.claude/skills/ticket/` | the ticket flow (`SKILL.md`) and the engineering rules (`rules.md`) |
+| `.claude/skills/grilling/`, `domain-modeling/` | copies of Matt Pocock's skills the ticket flow uses (the container has no global skills) |
 | `.claude/agents/` | `ticket-worker` (Sonnet, one step or fix round), `ticket-chore` (Haiku, mechanical) |
 | `project/` | this project's lessons, generated tools, merged-comment example: grows with every retro |
 | `tickets/`, `notes/` | checkouts and per-ticket notes (gitignored) |

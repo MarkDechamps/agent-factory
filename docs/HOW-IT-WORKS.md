@@ -21,15 +21,18 @@ pre-push hook, and asks which branch to work on. It never creates a branch. You 
 **Reading.** The skill reads the repo's own `CLAUDE.md`, because Claude Code doesn't load it when you work from the
 factory folder. For the repo's skills and agents it gets a list of names and descriptions
 (`bin/factory ticket skills`) and opens a file only when the work at hand needs it, the way Claude Code loads skills
-itself. A repo with many large skills costs no more than one with a few. It also reads `project/lessons.md` and
+itself. A repo with many large skills costs no more than one with a few. It also reads the repo's `GLOSSARY.md`, `project/lessons.md` and
 `project/TOOLS.md`. Then it reads the
 whole ticket, including the parent story where the acceptance criteria usually live, and writes a short
 `notes/SHOP-123/ticket.md`.
 
 **Grill and plan.** This is the expensive, careful part, and it runs on Opus. Claude surveys the code first, so its
 questions are about real code. It asks you only what the code, the history and the config can't answer. Each decision
-goes into `decisions.md` as it is made. The plan in `plan.md` lists numbered steps with files and lines, puts a cost
-line on every addition the criteria don't ask for (so you decide on each one), and ends with the open questions. You
+goes into `decisions.md` as it is made. It also checks the ticket's words against the repo's `GLOSSARY.md` and the
+code, and writes each term it settles with you into the glossary, so the next ticket starts with the same language.
+The plan in `plan.md` lists numbered steps with files and lines, puts a cost line on every addition the criteria don't
+ask for (so you decide on each one), and ends with the open questions. Each step is a vertical slice: a thin path
+through every layer it touches, with its own test, small enough for one worker. You
 approve it. Nothing is built before that. The session then stops, and you can `/clear` before the next phase so the
 context stays small.
 

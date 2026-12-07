@@ -226,6 +226,9 @@ Earlier items with id PR-<n> are open comment threads on the pull request (human
 oldest first. Judge them the same way. A question needs a reply that answers it; a request for a change needs the change,
 or a reply with a reason the commenter would accept.
 
+A GLOSSARY.md change is agreed scope: check it only against the code and the glossary rules (domain terms only, no
+implementation details).
+
 Finding texts can end up as PR comments for reviewers who never saw the ticket notes: write each one self-contained, with
 no internal ids (decision ids, finding ids): say what the decision or earlier finding says instead.
 

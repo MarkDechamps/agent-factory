@@ -20,7 +20,7 @@ headless workers. The repo's own CLAUDE.md and skills come on top; where they ar
 - **Smallest change that meets the acceptance criteria. Reuse first**: extend the existing call, model, port, retry or
   fallback, even when it is weaker than you would build. Better error handling is scope only when the criteria ask.
 - Every new class, table, endpoint, page or refactor of code the criteria do not touch gets its own cost line in the
-  plan, so the owner decides on it.
+  plan, so the owner decides on it. Glossary entries for terms the ticket resolved need no cost line.
 - "Smallest" limits scope, never the quality of a signature you touch: more than 4 parameters → a parameter object /
   record; no bare `null` (or `None`) positional argument at a call site.
 
