@@ -16,12 +16,15 @@ trading away quality, and at low cost.
 - **Self-improving**: each ticket's retro turns repeated mechanical work into scripts under `project/tools/` and
   environment facts into `project/lessons.md`.
 
-Supports GitHub (issues + PRs + Actions) and Jira + Bitbucket (PRs + Pipelines), in any combination.
+Supports GitHub (issues + PRs + Actions, also GitHub Enterprise Cloud and Server) and Jira + Bitbucket (PRs +
+Pipelines), in any combination.
 
 ## Needs
 
 Linux, macOS or WSL2 with git ≥ 2.38, Python ≥ 3.11, Claude Code. For GitHub: the `gh` CLI logged in (or a token file).
 For Jira / Bitbucket: an Atlassian API token in a file (`chmod 600`).
+
+Only Docker on the machine? Run it all in one container: `docs/DOCKER.md`.
 
 ## Start
 

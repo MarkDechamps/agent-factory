@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from ..config import Config
-from ..util import ApiError, Http, github_http
+from ..util import ApiError, Http, github_http, github_server
 from ..workspace import key_regex
 from .base import Comment, Status, Ticket, find_keys
 
@@ -18,10 +18,11 @@ class GitHubTracker:
         self.repo = cfg.tracker.repo
         self.prefix = (cfg.tracker.key_prefix or "GH").upper()
         self.key_regex = key_regex(cfg)
-        self._url = re.compile(rf"github\.com/{re.escape(self.repo)}/issues/([0-9]+)", re.IGNORECASE)
-        self._any_url = re.compile(r"github\.com/[\w.-]+/[\w.-]+/issues/[0-9]+", re.IGNORECASE)
+        server = re.escape(github_server(cfg.tracker.server))
+        self._url = re.compile(rf"{server}/{re.escape(self.repo)}/issues/([0-9]+)", re.IGNORECASE)
+        self._any_url = re.compile(rf"{server}/[\w.-]+/[\w.-]+/issues/[0-9]+", re.IGNORECASE)
         self._hash = re.compile(r"(?<![\w/#])#([0-9]+)(?![0-9])")
-        self.http = http or github_http(cfg.tracker.token_file)
+        self.http = http or github_http(cfg.tracker.token_file, cfg.tracker.server)
         self._me: str | None = None
 
     # ---------- keys

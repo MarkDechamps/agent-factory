@@ -26,6 +26,7 @@ When the hook says AGENT FACTORY NOT SET UP:
 
 1. Say in two lines that this is the first start and that you will set the factory up for this machine and project.
 2. Ask the user, with AskUserQuestion: the tracker (GitHub Issues or Jira) and the code host (GitHub or Bitbucket),
+   for GitHub the server (`--github-server`: github.com, `<name>.ghe.com` or an Enterprise Server host; `$GH_HOST` when set),
    then the repos a ticket can touch (clone URL, default branch, build/test commands; read them from the repo when
    it is already cloned somewhere, rather than asking).
 3. Run `python3 setup.py --tracker <t> --host <h> ...` (`python3 setup.py --help` lists the options). It writes
@@ -46,3 +47,4 @@ When the hook says AGENT FACTORY NOT SET UP:
 | `project/` | this project's lessons, generated tools, merged-comment example: grows with every retro |
 | `tickets/`, `notes/` | checkouts and per-ticket notes (gitignored) |
 | `mod/` | the ticket-board side pane |
+| `docker/` | the image for machines with only Docker (`docs/DOCKER.md`) |

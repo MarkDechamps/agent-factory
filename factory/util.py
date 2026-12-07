@@ -75,10 +75,11 @@ def read_token(token_file: str) -> str:
     return token
 
 
-def gh_token() -> str:
-    r = run(["gh", "auth", "token"], check=False, timeout=20)
+def gh_token(server: str = "github.com") -> str:
+    r = run(["gh", "auth", "token", "--hostname", server], check=False, timeout=20)
     if r.returncode != 0 or not r.stdout.strip():
-        raise ApiError("no GitHub token: run `gh auth login`, or set token_file in factory.toml")
+        raise ApiError(f"no GitHub token for {server}: run `gh auth login --hostname {server}`, "
+                       "or set token_file in factory.toml")
     return r.stdout.strip()
 
 
@@ -86,10 +87,29 @@ def basic_auth(user: str, token: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{token}".encode()).decode()
 
 
-def github_http(token_file: str) -> "Http":
-    """GitHub REST/GraphQL client; token from token_file, else the gh CLI login."""
-    token = read_token(token_file) if token_file else gh_token()
-    return Http("https://api.github.com", f"Bearer {token}",
+def github_server(server: str) -> str:
+    """Bare host name of a GitHub server as written in factory.toml ("https://x.ghe.com/" → "x.ghe.com")."""
+    return server.strip().lower().removeprefix("https://").removeprefix("http://").strip("/") or "github.com"
+
+
+def github_api(server: str) -> tuple[str, str]:
+    """(REST base, GraphQL URL) of a GitHub server.
+
+    github.com (also Enterprise Cloud without data residency) → api.github.com; Enterprise Cloud with data residency
+    (<name>.ghe.com) → api.<name>.ghe.com; anything else is an Enterprise Server → <host>/api/v3 and <host>/api/graphql.
+    """
+    host = github_server(server)
+    if host == "github.com":
+        return "https://api.github.com", "https://api.github.com/graphql"
+    if host.endswith(".ghe.com"):
+        return f"https://api.{host}", f"https://api.{host}/graphql"
+    return f"https://{host}/api/v3", f"https://{host}/api/graphql"
+
+
+def github_http(token_file: str, server: str = "github.com") -> "Http":
+    """GitHub REST client for the server; token from token_file, else the gh CLI login for that host."""
+    token = read_token(token_file) if token_file else gh_token(github_server(server))
+    return Http(github_api(server)[0], f"Bearer {token}",
                 {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
 
 

@@ -18,7 +18,7 @@ from factory.host.github import GitHubHost  # noqa: E402
 from factory.tracker import adf  # noqa: E402
 from factory.tracker.github import GitHubTracker  # noqa: E402
 from factory.tracker.jira import JiraTracker  # noqa: E402
-from factory.util import ApiError, Http, _DropAuthOnRedirect  # noqa: E402
+from factory.util import ApiError, Http, _DropAuthOnRedirect, github_api  # noqa: E402
 
 
 class FakeHttp(Http):
@@ -438,6 +438,42 @@ def bb_pr(pid: int, state: str, approved: bool = False) -> dict:
             "destination": {"branch": {"name": "main"}, "commit": {"hash": "dst"}},
             "merge_commit": {"hash": "m1"} if state == "MERGED" else None,
             "participants": [{"approved": False}, {"approved": approved}], "author": {"display_name": "Alex"}}
+
+
+class GitHubEnterpriseTest(unittest.TestCase):
+    def test_api_urls_per_server_kind(self):
+        self.assertEqual(github_api("github.com"), ("https://api.github.com", "https://api.github.com/graphql"))
+        self.assertEqual(github_api("https://Acme.ghe.com/"), ("https://api.acme.ghe.com", "https://api.acme.ghe.com/graphql"))
+        self.assertEqual(github_api("git.acme.example"),
+                         ("https://git.acme.example/api/v3", "https://git.acme.example/api/graphql"))
+
+    def test_host_on_ghe_cloud(self):
+        server = {"type": "github", "server": "acme.ghe.com"}
+        http = FakeHttp("https://api.acme.ghe.com")
+        host = GitHubHost(config({**GH_TRACKER_CFG, **server}, server), http)
+        for url in ("git@acme.ghe.com:alex/shop-api.git", "https://acme.ghe.com/alex/shop-api",
+                    "ssh://git@acme.ghe.com/alex/shop-api.git"):
+            self.assertEqual(host.repo_slug(url), "alex/shop-api", url)
+        with self.assertRaises(ValueError):
+            host.repo_slug("git@github.com:alex/shop-api.git")
+        http.route("POST", "graphql", {"data": {"resolveReviewThread": {"thread": {"isResolved": True}}}})
+        host._graphql("query", {})
+        self.assertEqual(http.calls[-1][:2], ("POST", "graphql"))
+
+    def test_graphql_on_ghe_server_is_outside_the_rest_base(self):
+        server = {"type": "github", "server": "git.acme.example"}
+        http = FakeHttp("https://git.acme.example/api/v3")
+        host = GitHubHost(config({**GH_TRACKER_CFG, **server}, server), http)
+        urls = []
+        http._open = lambda method, url, body=None, accept=None: (urls.append(url), (b'{"data": {}}', {}))[1]
+        host._graphql("query", {})
+        self.assertEqual(urls, ["https://git.acme.example/api/graphql"])
+
+    def test_tracker_issue_urls_on_ghe_cloud(self):
+        t = GitHubTracker(config({**GH_TRACKER_CFG, "server": "acme.ghe.com"}), FakeHttp("https://api.acme.ghe.com"))
+        self.assertEqual(t.parse_key("https://acme.ghe.com/alex/shop-api/issues/12"), "GH-12")
+        with self.assertRaises(ValueError):
+            t.parse_key("https://acme.ghe.com/other/repo/issues/12")
 
 
 class BitbucketHostTest(unittest.TestCase):

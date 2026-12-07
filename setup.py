@@ -27,6 +27,7 @@ if sys.version_info < (3, 11):
     sys.exit("setup: Python 3.11 or newer is needed (tomllib)")
 
 from factory.config import ConfigError, expand, load  # noqa: E402
+from factory.util import github_server  # noqa: E402
 
 REPO_KEYS = {"name": "name", "url": "clone_url", "branch": "default_branch", "suite": "suite", "test": "test",
              "format": "format_check", "route": "route", "prelude": "prelude", "docker": "needs_docker"}
@@ -62,13 +63,14 @@ def toml_text(a: argparse.Namespace) -> str:
              "[owner]", f"name = {q(name)}", f"display_names = {q(display)}", f"email = {q(email)}", "",
              "[tracker]", f"type = {q(a.tracker)}"]
     if a.tracker == "github":
-        lines += [f"repo = {q(a.tracker_repo)}", f"key_prefix = {q(a.key_prefix)}", f"token_file = {q(a.gh_token_file)}"]
+        lines += [f"server = {q(a.github_server)}", f"repo = {q(a.tracker_repo)}", f"key_prefix = {q(a.key_prefix)}",
+                  f"token_file = {q(a.gh_token_file)}"]
     else:
         lines += [f"url = {q(a.jira_url)}", f"project = {q(a.jira_project)}", f"email = {q(a.jira_email or email)}",
                   f"token_file = {q(a.jira_token_file)}", 'write = "manual"']
     lines += ["", "[host]", f"type = {q(a.host)}"]
     if a.host == "github":
-        lines += [f"token_file = {q(a.gh_token_file)}"]
+        lines += [f"server = {q(a.github_server)}", f"token_file = {q(a.gh_token_file)}"]
     else:
         lines += [f"workspace = {q(a.bb_workspace)}", f"email = {q(a.bb_email or email)}",
                   f"token_file = {q(a.bb_token_file)}"]
@@ -124,9 +126,11 @@ def run_checks() -> int:
         c.line("FAIL", "factory.toml", str(e))
         return 1
     c.line("OK", "factory.toml parses")
-    if "github" in (cfg.tracker.type, cfg.host.type) and not (cfg.tracker.token_file and cfg.host.token_file):
-        c.check("gh CLI logged in", lambda: subprocess.run(["gh", "auth", "status"], capture_output=True).returncode == 0,
-                "run `gh auth login` (or set token_file in factory.toml)")
+    servers = {github_server(s.server) for s in (cfg.tracker, cfg.host) if s.type == "github" and not s.token_file}
+    for server in sorted(servers):
+        c.check(f"gh CLI logged in to {server}", lambda server=server: subprocess.run(
+            ["gh", "auth", "status", "--hostname", server], capture_output=True).returncode == 0,
+            f"run `gh auth login --hostname {server}` (or set token_file in factory.toml)")
     for f in filter(None, {cfg.tracker.token_file, cfg.host.token_file}):
         p = Path(expand(f))
         if c.check(f"token file {p}", lambda p=p: p.is_file() and p.stat().st_size > 0,
@@ -188,6 +192,8 @@ def main() -> int:
     p.add_argument("--tracker-repo", default="", help="github tracker: owner/name of the issues repo")
     p.add_argument("--key-prefix", default="GH")
     p.add_argument("--gh-token-file", default="", help="empty = gh CLI login")
+    p.add_argument("--github-server", default="github.com",
+                   help="github.com, <name>.ghe.com (Enterprise Cloud with data residency) or a GHE Server host")
     p.add_argument("--jira-url", default="")
     p.add_argument("--jira-project", default="")
     p.add_argument("--jira-email", default="")

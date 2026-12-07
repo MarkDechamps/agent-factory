@@ -8,6 +8,8 @@ email = "alex@example.com"
 
 [tracker]
 type = "github"                        # github | jira
+server = "github.com"                  # github: github.com (also Enterprise Cloud on github.com), <name>.ghe.com
+                                       # (Enterprise Cloud with data residency) or your GitHub Enterprise Server host
 # github: issues of one repo. Keys look like GH-123 (prefix below); "#123", "123" and issue URLs are accepted too.
 repo = "alex/shop-api"
 key_prefix = "GH"
@@ -23,6 +25,7 @@ token_file = ""                        # empty = use the gh CLI login
 
 [host]
 type = "github"                        # github | bitbucket
+server = "github.com"                  # github: same choices as [tracker] server
 token_file = ""                        # github: empty = gh CLI login
 # bitbucket:
 # workspace = "example"

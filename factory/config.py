@@ -36,6 +36,7 @@ class Tracker:
     done_statuses: tuple[str, ...] = ()
     dropped_statuses: tuple[str, ...] = ()
     write: str = "manual"
+    server: str = "github.com"   # github: github.com, <name>.ghe.com (Enterprise Cloud with data residency) or a GHE Server host
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class Host:
     email: str = ""
     token_file: str = ""
     bots: tuple[str, ...] = ()
+    server: str = "github.com"   # github: see Tracker.server
 
 
 @dataclass(frozen=True)

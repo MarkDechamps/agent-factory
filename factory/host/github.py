@@ -5,10 +5,9 @@ import re
 from typing import Any
 
 from ..config import Config
-from ..util import ApiError, Http, github_http
+from ..util import ApiError, Http, github_api, github_http, github_server
 from .base import Pipeline, PullRequest, Thread, ThreadComment
 
-_SLUG = re.compile(r"^(?:https://(?:[^@/]+@)?|ssh://git@|git@)github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
 _FAILED = {"failure", "timed_out", "startup_failure"}
 _RERUNNABLE = _FAILED | {"cancelled"}
 LOG_TAIL = 200_000
@@ -34,13 +33,17 @@ mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isRe
 
 class GitHubHost:
     def __init__(self, cfg: Config, http: Http | None = None):
-        self.http = http or github_http(cfg.host.token_file)
+        self.server = github_server(cfg.host.server)
+        self.http = http or github_http(cfg.host.token_file, self.server)
+        self._graphql_url = github_api(self.server)[1]
+        self._slug = re.compile(rf"^(?:https://(?:[^@/]+@)?|ssh://(?:[\w.-]+@)?|[\w.-]+@){re.escape(self.server)}"
+                                rf"(?::[0-9]+)?[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", re.IGNORECASE)
         self._thread_nodes: dict[tuple[str, int, int], str] = {}   # (slug, pr, root comment id) → thread node id
 
     def repo_slug(self, origin_url: str) -> str:
-        m = _SLUG.match(origin_url.strip())
+        m = self._slug.match(origin_url.strip())
         if not m:
-            raise ValueError(f"{origin_url} is not a github.com repo URL")
+            raise ValueError(f"{origin_url} is not a {self.server} repo URL ([host] server in factory.toml)")
         return f"{m.group(1)}/{m.group(2)}"
 
     # ---------- pull requests
@@ -131,7 +134,7 @@ class GitHubHost:
                        {"body": body, "commit_id": head, "path": path, "line": line, "side": "RIGHT"})
 
     def _graphql(self, query: str, variables: dict[str, Any]) -> dict:
-        result = self.http.post("graphql", {"query": query, "variables": variables})
+        result = self.http.post(self._graphql_url, {"query": query, "variables": variables})
         if result.get("errors"):
             messages = "; ".join(e.get("message", "?") for e in result["errors"])
             raise ApiError(f"GitHub GraphQL: {messages}")
