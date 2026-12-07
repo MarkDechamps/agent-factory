@@ -4,7 +4,7 @@ import time
 import unittest
 from unittest import mock
 
-from factory import board, inbox, workspace
+from factory import board, inbox, repo_skills, workspace
 from factory.babysitter import daemon, worker
 from factory.config import ConfigError, parse
 from factory.host.base import Pipeline, Thread, ThreadComment
@@ -171,6 +171,33 @@ class WorkerTest(unittest.TestCase):
         for job in worker.JOBS:
             text = worker.prompt(cfg, co, job, {"pr_url": "u"})
             self.assertNotRegex(text, r"\$[a-z_]+\b", job)
+
+    def test_prompt_lists_repo_skills_by_description_not_body(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
+        skill = path / ".claude/skills/testing/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("---\nname: testing\ndescription: >\n  How to write tests.\n  Use for any test.\n---\n\nBODY RULES\n")
+        text = worker.prompt(cfg, worker.workspace.from_path(cfg, path), "build", {})
+        self.assertIn(f"- testing ({skill}): How to write tests. Use for any test.", text)
+        self.assertNotIn("BODY RULES", text)
+
+    def test_skill_index_without_front_matter_uses_folder_name(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
+        self.assertEqual(repo_skills.index(path), "")
+        skill = path / ".claude/skills/style/SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text("# Style\n")
+        self.assertEqual(repo_skills.index(path), f"- style ({skill}): (no description)")
+
+    def test_agent_index_lists_repo_agents(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
+        agent = path / ".claude/agents/reviewer.md"
+        agent.parent.mkdir(parents=True)
+        agent.write_text("---\nname: reviewer\ndescription: 'Reviews Java code.'\n---\nBODY\n")
+        self.assertEqual(repo_skills.agents(path), f"- reviewer ({agent}): Reviews Java code.")
 
     def test_success_marks_state_and_files_questions(self):
         cfg, _ = make_root()

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from string import Template
 
-from .. import costs, inbox, workspace
+from .. import costs, inbox, repo_skills, workspace
 from ..config import Config, load
 from ..util import current_branch, expand, git_ok, json_update, locked
 
@@ -80,6 +80,7 @@ def prompt(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str]) 
         "threads_file": str(review / "pr-threads.json"), "replies_file": str(review / "replies.json"),
         "comment_file": str(notes / "merged-comment.md"), "example": str(cfg.root / "project/merged-comment-example.md"),
         "on_origin": "yes" if git_ok(co.path, "rev-parse", "-q", "--verify", f"origin/{branch}") else "no",
+        "skills": repo_skills.index(co.path) or "(none)",
         "teammates": "", "pipeline": "", "logs": "", "diff_file": "",
     }
     values.update(args)

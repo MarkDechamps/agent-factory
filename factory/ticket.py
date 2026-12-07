@@ -4,6 +4,7 @@ factory ticket key '<key or url>'                 → the normalized key
 factory ticket new <repo> <KEY> [slug]            → clone on the default branch, copy secret files, install the pre-push hook
 factory ticket branches <repo> <KEY>              → update the default branch, list remote branches that name the key
 factory ticket switch <repo> <KEY> <branch>       → switch to an existing remote branch (never creates one)
+factory ticket skills <repo> <KEY>                → the checkout's skills and agents: name, path, description (no bodies)
 factory ticket close <KEY>                        → delete the checkout dir (notes stay); refuses with unpushed or dirty work
 """
 from __future__ import annotations
@@ -13,7 +14,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import workspace
+from . import repo_skills, workspace
 from .config import Config, expand, load
 from .util import current_branch, git, git_ok, is_dirty, run
 
@@ -114,6 +115,9 @@ def main(argv: list[str]) -> int:
         elif cmd == "switch" and len(rest) == 3:
             path = switch(cfg, rest[0], rest[1].upper(), rest[2])
             print(f"{git(path, 'log', '-1', '--oneline')}\n{path}")
+        elif cmd == "skills" and len(rest) == 2:
+            path = _target(cfg, rest[0], rest[1].upper())
+            print(f"skills:\n{repo_skills.index(path) or '(none)'}\nagents:\n{repo_skills.agents(path) or '(none)'}")
         elif cmd == "close" and len(rest) == 1:
             print(f"deleted {close(cfg, rest[0].upper())} (notes kept)")
         else:

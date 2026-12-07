@@ -18,8 +18,11 @@ repo in `factory.toml`, and asks only when that is ambiguous. Then it makes a fr
 `tickets/SHOP-123-<slug>/<repo>`, copies in the gitignored secret files a build needs (`copy_files`), installs a git
 pre-push hook, and asks which branch to work on. It never creates a branch. You make that in the tracker or on the host.
 
-**Reading.** The skill reads the repo's own `CLAUDE.md`, skills and agents, because Claude Code doesn't load them
-when you work from the factory folder. It also reads `project/lessons.md` and `project/TOOLS.md`. Then it reads the
+**Reading.** The skill reads the repo's own `CLAUDE.md`, because Claude Code doesn't load it when you work from the
+factory folder. For the repo's skills and agents it gets a list of names and descriptions
+(`bin/factory ticket skills`) and opens a file only when the work at hand needs it, the way Claude Code loads skills
+itself. A repo with many large skills costs no more than one with a few. It also reads `project/lessons.md` and
+`project/TOOLS.md`. Then it reads the
 whole ticket, including the parent story where the acceptance criteria usually live, and writes a short
 `notes/SHOP-123/ticket.md`.
 
