@@ -116,6 +116,17 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(fakes.jobs, ["implement", "fix-review", "retro"])
         self.assertTrue(fakes.args[1]["round_file"].endswith("round-1.json"))
 
+    def test_repeated_hand_work_gets_a_retro_run_with_the_candidates(self):
+        from factory import calls
+        from factory.util import append_jsonl
+        for key, session in (("GH-8", "a"), ("GH-9", "b"), ("GH-9", "c")):
+            append_jsonl(calls.path(self.cfg), {"ts": 1, "session": session, "key": key, "job": "implement",
+                                                "command": "docker exec db psql -f fixtures.sql"})
+        fakes = Fakes(self)
+        self.assertEqual(self.run_with(fakes), runner.READY)
+        self.assertEqual(fakes.jobs, ["implement", "retro"])
+        self.assertIn("docker exec db psql", fakes.args[1]["candidates"])
+
     def test_gate_past_max_rounds_stops(self):
         fakes = Fakes(self, review_codes=(1,) * 10)
         self.assertEqual(self.run_with(fakes), runner.STOPPED)

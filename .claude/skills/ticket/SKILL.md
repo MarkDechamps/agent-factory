@@ -62,7 +62,8 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    (acceptance tests, each step, gate fixes, suite fixes, retro draft) up to ready-to-push; it never pushes, and the
    inbox says when it is ready or stuck. Tell the user that and stop. Step by step → stop (phase end).
 8. **Implement.** One fresh `ticket-worker` per plan step (foreground), never two steps per worker. Brief: read
-   notes plan.md, decisions.md, progress.md and the repo skill files (paths) that apply to step N; do only step N (failing test first, targeted tests, commit); tick
+   notes plan.md, decisions.md, progress.md and the repo skill files (paths) that apply to step N; the project
+   tools list from session start (`bin/factory tools table`), pasted; do only step N (failing test first, targeted tests, commit); tick
    `- [x] step N <text> (<sha>)` and rewrite `Next:` in progress.md; return max 10 lines. Docker down → ask the user.
    Done when every step is ticked (or the runner ticked `- [x] implemented`): stop (phase end).
 9. **Review gate.** Commit, then `bin/factory gate review <repo>` with `run_in_background`; wait for it.
@@ -80,8 +81,10 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
     add the user's own remarks and go to the table. Otherwise: for every item of all rounds, every PR thread, and every remark the user
     made on the code this session: which rule in the repo's skills or reviewer agent should have prevented it?
     Missing or vague → draft the smallest rule edit (with a short example when abstract). Exists but ignored → a process
-    slip, no edit. Mechanical work done twice → a script in `project/tools/` (with a test) + a line in
-    `project/TOOLS.md`. Recurring environment fact (flaky test, setup quirk) → `project/lessons.md`. A domain term the session
+    slip, no edit. Hand work: `bin/factory tools candidates --key <KEY>` lists commands and sequences repeated across
+    tickets (and work done by hand that a tool already does); each mechanical one → a script in `project/tools/`
+    (with a test) + a `project/TOOLS.md` row with a Replaces regex that matches the listed pattern; a missed tool →
+    a clearer row or brief line. `bin/factory tools usage` flags tools nobody runs. Recurring environment fact (flaky test, setup quirk) → `project/lessons.md`. A domain term the session
     used that is missing or wrong in `GLOSSARY.md` → draft the entry. Show the drafts as
     a table (remark → file → proposed rule); apply after the user's OK in their own commit, then gate again. Tick
     `- [x] retro` in progress.md.

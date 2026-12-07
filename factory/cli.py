@@ -14,6 +14,7 @@
   factory inbox [done <id>]                            what needs the owner
   factory board [--json]                               ticket board (the side pane)
   factory reconcile [--live] [--fix]                   drift between tracker, PR state and disk (no LLM)
+  factory tools table|candidates|usage               project tools and repeated hand work (factory/calls.py)
   factory cost [days]                                  headless spend per job type and ticket
   factory wait <file> [--timeout S]                    wait until a file exists and print it (e.g. suite exit code)
   factory toolchain <repo> [--dir D]                   install the repo's JDK/Node/Maven under ~/.toolchains (no root)
@@ -193,6 +194,9 @@ def main(argv: list[str] | None = None) -> int:
             return m(rest)
         if group == "reconcile":
             from .reconcile import main as m
+            return m(rest)
+        if group == "tools":
+            from .calls import main as m
             return m(rest)
         if group == "cost":
             return _cost(rest)

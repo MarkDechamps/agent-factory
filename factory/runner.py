@@ -12,8 +12,9 @@ but the notes. Progress lives in notes/<KEY>/progress.md and the gate stamps, so
               acceptance.max_seconds (slower → info item)
   gate        per repo with commits: review gate until CLEAN (a fix run per round), then the full suite (a fix run when
               red), until both stamps sit on HEAD
-  retro       one run drafts rule, tool and lesson edits into notes/<KEY>/retro.md (not applied; no run when every
-              review round was clean)
+  retro       one run drafts rule, tool and lesson edits into notes/<KEY>/retro.md, from the review rounds and the
+              repeated hand work `factory tools candidates` counted (not applied; no run when every review round was
+              clean and nothing repeated)
   ready       an important inbox item: review, push and hand over in a session (pushing needs the owner's yes)
 
 Stops early, with an inbox item: a question from a worker, a run that failed twice, the gate past review.max_rounds,
@@ -30,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import costs, inbox, workspace
+from . import calls, costs, inbox, workspace
 from .babysitter import worker
 from .config import Config, load
 from .gate.common import REVIEW, SUITE, has_stamp
@@ -312,8 +313,11 @@ class Runner:
             return
         rounds = [r for co in self.cos
                   for r in _rounds(workspace.review_dir(self.cfg, self.key, co.repo_name))]
-        if any(r.get("new") or r.get("earlier") for r in rounds):
-            self.job(self.cos[0], "retro")
+        found = calls.candidates(self.cfg, self.key)
+        missed = calls.by_hand(self.cfg, self.key)
+        if found or missed or any(r.get("new") or r.get("earlier") for r in rounds):
+            self.job(self.cos[0], "retro", {"candidates": calls.candidates_text(found),
+                                            "by_hand": "\n".join(f"- {x}" for x in missed) or "(none)"})
         else:
             (self.notes / "retro.md").write_text("No remarks.\n")
         self.tick("retro drafted")

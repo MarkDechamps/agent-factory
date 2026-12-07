@@ -98,7 +98,8 @@ def findings(cfg: Config, live: bool = False) -> list[Finding]:
     out: list[Finding] = []
     for key in keys:
         out += _ticket_findings(cfg, key, statuses)
-    return out + _orphans(cfg)
+    from . import calls
+    return out + _orphans(cfg) + [Finding("", text) for text in calls.findings(cfg)]
 
 
 def fix(cfg: Config, found: list[Finding]) -> list[str]:

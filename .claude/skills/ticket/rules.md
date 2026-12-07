@@ -57,5 +57,6 @@ headless workers. The repo's own CLAUDE.md and skills come on top; where they ar
   for grilling, the plan and the first gate round. Never `general-purpose` or `fork` for ticket work.
 - Builds, suites, pushes, waits: a script in the background, never an agent that polls.
 - Read a file once; search with Grep; read big logs from the end. Keep your own output short.
-- Mechanical work you do twice belongs in a script: write it under `project/tools/` with a test and a line in
-  `project/TOOLS.md`, so the next agent runs it for free.
+- A project tool exists for it (session start and every brief list them) → run it; never redo its work by hand.
+- Mechanical work you do twice belongs in a script: write it under `project/tools/` with a test and a row in
+  `project/TOOLS.md` (with its Replaces regex), so the next agent runs it for free.

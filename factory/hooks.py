@@ -37,6 +37,9 @@ def session_start(data: dict) -> int:
              f"{len(items) - len(important)} info (`factory inbox`)."]
     for i in important:
         lines.append(f"- [{i.id}] {i.key + ': ' if i.key else ''}{i.text}" + (f" → {i.action}" if i.action else ""))
+    from . import calls
+    lines.append("Project tools (run one instead of doing its work by hand; name them in every worker brief):\n"
+                 + calls.table(cfg))
     if important:
         lines.append("Handle the important items with the user first (unless the user starts a ticket task: then one "
                      "line at the end of the report). Done → `factory inbox done <id>`.")
@@ -61,6 +64,8 @@ def activity(data: dict) -> int:
             co = workspace.from_path(cfg, Path(tickets) / m.group(1) / "x")
             if co:
                 keys.add(co.key)
+    from . import calls
+    calls.record(cfg, data, keys)
     now = time.time()
     for key in keys:
         active = cfg.notes_dir / key / ".active"

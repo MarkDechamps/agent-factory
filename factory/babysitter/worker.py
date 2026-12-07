@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from string import Template
 
-from .. import costs, inbox, repo_skills, workspace
+from .. import calls, costs, inbox, repo_skills, workspace
 from ..config import Config, load
 from ..util import current_branch, expand, git_ok, json_update, locked
 
@@ -96,7 +96,8 @@ def prompt(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str]) 
         "teammates": "", "pipeline": "", "logs": "", "diff_file": "",
         "repos": "\n".join(f"  {c.repo_name}: {c.path}" for c in workspace.checkouts(cfg, co.key)) or f"  {co.path}",
         "scenarios": "", "acceptance_style": "", "acceptance_log": "", "round_file": "", "suite_log": "",
-        "retro_file": str(notes / "retro.md"),
+        "retro_file": str(notes / "retro.md"), "tools_table": calls.table(cfg), "candidates": "(none)",
+        "by_hand": "(none)",
     }
     values.update(args)
     common_file = "run-common.md" if job in RUNNER_JOBS else "common.md"
@@ -141,7 +142,8 @@ def invoke(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str],
     notes = workspace.notes(cfg, co.key)
     out_file = notes / f"worker-{co.repo_name}-{job}.json"
     err_file = notes / f"worker-{co.repo_name}-{job}.stderr"
-    run_env = {**cfg.repo(co.repo_name).environ(), **(env or {}), "FACTORY_WORKER": "1"}
+    run_env = {**cfg.repo(co.repo_name).environ(), **(env or {}), "FACTORY_WORKER": "1",
+               "FACTORY_KEY": co.key, "FACTORY_JOB": job}
     started = time.time()
     with out_file.open("w") as out, err_file.open("w") as err:
         try:

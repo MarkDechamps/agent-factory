@@ -121,5 +121,10 @@ Ordering: 👉 first, then 🔄, ⏳, ✔. One click on a ticket copies its resu
 - Worker = one fresh `claude -p` per event or runner phase, no session persistence, its own budget cap.
 - Gate: first round full review on `review.full_model`, later rounds re-check only the delta on `review.delta_model`.
 - Every job's cost lands in `.factory/costs.jsonl`; `factory cost` reports per job type and per ticket.
-- Self-improving: the retro step turns repeated mechanical work into a script under `project/tools/` (with a test) and
-  a lesson in `project/lessons.md`, so the next ticket does it for free.
+- Self-improving: the PostToolUse hook logs every Bash call of sessions, subagents and headless runs to
+  `.factory/calls.jsonl` (ticket from `FACTORY_KEY`, a ticket path, or the session's one ticket). `factory tools
+  candidates` normalizes them (paths, keys, shas, quoted text) and counts commands and 2-3 command sequences across
+  tickets, without an LLM; the retro turns the mechanical ones into a script under `project/tools/` (with a test) and a
+  `project/TOOLS.md` row with a Replaces regex. Every prompt, brief and session start lists the tools inline, so they
+  are seen without a file read. `factory tools usage` and the daily reconcile report tools that nobody runs and work
+  done by hand that a tool replaces.
