@@ -1,159 +1,145 @@
-@startuml ticket-dataflow
-' Data flow of one ticket through the agent factory, from /ticket <KEY> to the tracker comment after merge.
+' Data flow of one ticket through the agent factory, in three diagrams:
+'   1. overview   - who and what exchanges data, at the highest level
+'   2. session    - /ticket <KEY>, from setup to push
+'   3. babysitter - after hand-over, until merged
 ' Source: docs/HOW-IT-WORKS.md and .claude/skills/ticket/SKILL.md.
-' Notation: actor/cloud = external entity, rounded box = process, database = data store.
+' Notation: actor/cloud = external, rounded box = process, cylinder = data store.
 
-title Agent factory: data flow of one ticket
-
+@startuml ticket-dataflow-overview
+!pragma layout smetana
+title 1. Ticket data flow: overview
 skinparam shadowing false
-skinparam defaultFontName Helvetica
 skinparam rectangle {
-  RoundCorner 18
-  BackgroundColor #F4F7FB
+  RoundCorner 16
+  BackgroundColor #EEF3FA
   BorderColor #4A6FA5
 }
 skinparam database {
-  BackgroundColor #FFF8E6
+  BackgroundColor #FFF6DD
   BorderColor #B8860B
 }
-skinparam arrowColor #444444
-left to right direction
 
-' ---------- external entities ----------
-actor "Developer" as user
-cloud "Tracker\n(Jira / GitHub Issues)" as tracker
-cloud "Code host + CI\n(GitHub / Bitbucket)" as host
+actor Developer as user
+cloud "Tracker" as tracker
+cloud "Code host + CI" as host
 
-' ---------- data stores ----------
-database "factory.toml\n(repos, routes, budgets)" as cfg
-database "tickets/<KEY>-<slug>/<repo>\n(ticket clone)" as clone
-database "notes/<KEY>/\nticket.md · decisions.md\nplan.md · progress.md" as notes
-database "review/<repo>/\nrounds · replies.json" as review
-database ".git/factory-stamps/\nreview/<sha> · suite/<sha>" as stamps
-database "repo GLOSSARY.md · skills\nproject/lessons.md · tools/" as knowledge
-database "inbox" as inbox
-database ".factory/costs.jsonl" as costs
-database "babysitter state\n(threads, CI, marks)" as bstate
+rectangle "Interactive session\n/ticket <KEY>" as session
+rectangle "Babysitter\n(daemon)" as baby
 
-' ---------- interactive session ----------
-package "Interactive session (/ticket <KEY>)" {
-  rectangle "1-4 Setup\nkey · subtask · route · clone\npre-push hook · branch" as P1
-  rectangle "5-6 Read\nrepo CLAUDE.md · skill index\nticket + parent" as P2
-  rectangle "7 Grill + plan\n(Opus)" as P3
-  rectangle "8 Implement\nticket-worker per step\n(Sonnet, test first)" as P4
-  rectangle "9 Review gate\nheadless reviewer\n(Opus round 1, Sonnet after)" as P5
-  rectangle "10 Full suite\n(script)" as P6
-  rectangle "11 Retro" as P7
-  rectangle "12 Push + PR notes" as P8
+database "Ticket clone" as clone
+database "Notes\nnotes/<KEY>/" as notes
+database "Inbox" as inbox
+
+user --> session : decisions,\napprovals
+tracker --> session : ticket text
+session --> clone : commits
+session --> notes : plan, progress
+session --> host : push + PR notes
+host --> baby : threads, CI, merge
+baby --> clone : fixes, merges
+baby --> host : pushes, replies
+baby --> inbox : questions, drafts
+inbox --> user : important first
+notes --> tracker : merged comment\n(after your yes)
+@enduml
+
+@startuml ticket-dataflow-session
+title 2. Interactive session: /ticket <KEY> to push
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam ParticipantBackgroundColor #EEF3FA
+skinparam ParticipantBorderColor #4A6FA5
+skinparam DatabaseBackgroundColor #FFF6DD
+skinparam DatabaseBorderColor #B8860B
+hide footbox
+
+actor Developer as user
+participant "Session\n(orchestrator)" as S
+participant "Workers +\ngate" as W
+database "notes/<KEY>/" as notes
+database "Ticket clone" as clone
+database "Stamps" as stamps
+database "Glossary, skills,\nlessons, tools" as know
+participant "Tracker" as tracker
+participant "Code host" as host
+
+== Setup + read (steps 1-6) ==
+user -> S : /ticket <KEY>, subtask, branch
+tracker -> S : ticket, parent, children
+host -> clone : fresh clone + pre-push hook
+know -> S : repo CLAUDE.md, skill index,\nglossary, lessons
+S -> notes : ticket.md
+
+== Grill + plan (Opus) ==
+clone -> S : code survey, history
+user <-> S : questions / answers
+S -> notes : decisions.md, plan.md
+S -> know : settled glossary terms
+user -> S : plan approved
+
+== Implement (one Sonnet worker per step) ==
+notes -> W : plan step N, decisions
+W -> clone : failing test, code, commit
+W -> notes : tick step N (sha)
+
+== Review gate + full suite ==
+clone -> W : diff since last reviewed sha
+host -> W : open PR threads
+W -> W : fix rounds until CLEAN
+W -> stamps : review stamp + suite stamp (HEAD)
+
+== Retro ==
+W -> S : all findings
+user -> S : remarks, OK on edits
+S -> know : rule edits, tools, lessons
+
+== Push ==
+user -> S : "Push and hand over?" yes
+stamps -> clone : pre-push hook checks HEAD
+clone -> host : push + PR notes
+S -> notes : handover → babysitter
+@enduml
+
+@startuml ticket-dataflow-babysitter
+!pragma layout smetana
+title 3. Babysitter: after hand-over, until merged
+skinparam shadowing false
+skinparam rectangle {
+  RoundCorner 16
+  BackgroundColor #EEF3FA
+  BorderColor #4A6FA5
+}
+skinparam database {
+  BackgroundColor #FFF6DD
+  BorderColor #B8860B
 }
 
-' ---------- babysitter ----------
-package "Babysitter daemon (every 3 min, unattended)" {
-  rectangle "Poll\ngit + host REST API\n(script, no model)" as B0
-  rectangle "comments worker" as B1
-  rectangle "build worker" as B2
-  rectangle "conflicts worker" as B3
-  rectangle "daily default-branch merge\n(script)" as B4
-  rectangle "merged worker\n(Haiku)" as B5
-  rectangle "resume worker" as B6
-}
+actor Developer as user
+cloud "Code host + CI" as host
+cloud "Tracker" as tracker
 
-rectangle "Side pane / board\n(bin/factory board --json)" as pane
-rectangle "Post tracker comment\n+ close ticket" as P9
+rectangle "Poll every 3 min\n(script, no model)" as poll
+rectangle "Workers\ncomments · build · conflicts\nresume (Sonnet)" as fix
+rectangle "Daily merge of\ndefault branch (script)" as merge
+rectangle "Merged worker\n(Haiku)" as merged
 
-' ---------- setup and reading ----------
-user --> P1 : ticket key / URL,\nsubtask + branch choice
-tracker --> P1 : ticket, children
-cfg --> P1 : repo routes, copy_files
-host --> P1 : clone, remote branches
-P1 --> clone : fresh clone,\nsecret files, pre-push hook
-P1 --> notes : progress.md
+database "Ticket clone" as clone
+database "Inbox" as inbox
+database "merged-comment.md" as comment
 
-clone --> P2 : CLAUDE.md, skill/agent index
-knowledge --> P2 : glossary, lessons, TOOLS.md
-tracker --> P2 : description, comments,\nparent criteria
-P2 --> notes : ticket.md
+host --> poll : threads, CI, conflicts, state
+tracker --> poll : status, assignee
+poll --> fix : event
+poll --> merge : branch behind
+poll --> merged : PR merged
 
-' ---------- grill and plan ----------
-notes --> P3 : ticket.md
-clone --> P3 : code survey, history
-user <--> P3 : questions / answers,\nplan approval
-P3 --> notes : decisions.md, plan.md,\n"plan approved"
-P3 --> knowledge : settled glossary terms
+fix --> clone : fix (gate + suite)
+fix --> host : push, replies
+merge --> host : push
+merged --> comment : criteria -> tests
 
-' ---------- implement ----------
-notes --> P4 : plan step N, decisions
-knowledge --> P4 : matching repo skills
-P4 --> clone : test + code commit per step
-P4 --> notes : tick step N (sha), Next:
-
-' ---------- gate and suite ----------
-clone --> P5 : diff since last reviewed sha\n(rules from default branch)
-host --> P5 : open PR threads
-P5 --> review : round file (OPEN items)
-review --> P4 : fix round (worker)
-P4 --> review : replies.json
-P5 --> stamps : review stamp (CLEAN on HEAD)
-clone --> P6 : clean tree at HEAD
-P6 --> stamps : suite stamp (pass, HEAD unchanged)
-P5 --> costs : run cost
-P4 --> costs : run cost
-
-' ---------- retro and push ----------
-review --> P7 : all findings
-user --> P7 : remarks, approval of edits
-P7 --> knowledge : rule edits, new tools,\nlessons
-stamps --> P8 : pre-push hook checks\nboth stamps for HEAD
-user --> P8 : "Push and hand over?" yes
-P8 --> host : git push, PR notes
-P8 --> notes : handover
-
-' ---------- babysitter ----------
-host --> B0 : PR state, threads,\nCI runs, conflicts
-tracker --> B0 : status, assignee
-clone --> B0 : local / unpushed work
-notes --> B0 : .active, progress.md
-B0 --> bstate : last seen state
-bstate --> B0
-B0 --> B1 : new / changed threads
-B0 --> B2 : failed CI + step logs
-B0 --> B3 : conflict with default
-B0 --> B4 : branch behind default
-B0 --> B5 : PR merged
-B0 --> B6 : stalled ticket\n(plan approved, Next:)
-
-B1 --> clone : fixes (via gate + suite)
-B2 --> clone : fix or CI rerun
-B3 --> clone : merge commit (never rebase)
-B4 --> clone : clean merge
-B6 --> clone : next step
-B1 --> stamps
-B2 --> stamps
-B3 --> stamps
-B1 --> host : push, thread replies
-B2 --> host : push / rerun
-B3 --> host : push
-B4 --> host : push
-B5 --> notes : merged-comment.md\n(criteria -> tests)
-B1 --> costs
-B2 --> costs
-B3 --> costs
-B5 --> costs
-
-B1 --> inbox : business / scope question
-B3 --> inbox : unsure merge (aborted)
-B0 --> inbox : failed twice, budget out,\nreconcile findings, teammate pushes
-B5 --> inbox : comment draft ready
-
-' ---------- back to the developer ----------
-inbox --> user : session-start summary,\nimportant first
-notes --> pane
-inbox --> pane
-bstate --> pane
-pane --> user : per-ticket checklist,\nCI, alerts
-user --> P9 : yes to post, yes to close
-notes --> P9 : merged-comment.md
-P9 --> tracker : tracker comment
-P9 --> clone : remove clone\n(refuses unpushed work)
-
+fix --> inbox : question / failed twice
+comment --> inbox : draft ready
+inbox --> user
+user --> tracker : post comment (yes)
 @enduml
