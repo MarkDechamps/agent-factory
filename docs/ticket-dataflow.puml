@@ -20,8 +20,8 @@ skinparam database {
 }
 
 actor Developer as user
-cloud "Tracker" as tracker
-cloud "Code host + CI" as host
+cloud "Issue tracker\n(Jira / GitHub Issues)" as tracker
+cloud "Code host + CI\n(GitHub / Bitbucket)" as host
 
 rectangle "Interactive session\n/ticket <KEY>" as session
 rectangle "Babysitter\n(daemon)" as baby
@@ -43,6 +43,10 @@ inbox --> user : <b>10</b> important first
 notes --> tracker : <b>11</b> merged comment\n(after your yes)
 
 legend bottom
+  <b>How to read:</b> an arrow is data moving from source to target, not who acts
+  (the session fetches the ticket, so the arrow points from the tracker to the session).
+  Cloud = external system · rounded box = factory process · cylinder = data store.
+  ----
   <b>1</b>  You start /ticket <KEY>, answer the grilling, approve the plan and the push.
   <b>2</b>  The session reads the ticket, its parent and children from the tracker.
   <b>3</b>  Decisions, plan and progress are written to notes/<KEY>/.
@@ -75,8 +79,8 @@ database "notes/<KEY>/" as notes
 database "Ticket clone" as clone
 database "Stamps" as stamps
 database "Glossary, skills,\nlessons, tools" as know
-participant "Tracker" as tracker
-participant "Code host" as host
+participant "Issue tracker\n(external)" as tracker #D0D0D0
+participant "Code host\n(external)" as host #D0D0D0
 
 == Setup + read (steps 1-6) ==
 user -> S : /ticket <KEY>, subtask, branch
@@ -113,6 +117,12 @@ user -> S : "Push and hand over?" yes
 stamps -> clone : pre-push hook checks HEAD
 clone -> host : push + PR notes
 S -> notes : handover → babysitter
+
+legend bottom
+  <b>How to read:</b> an arrow is data moving from source to target, not who acts
+  (the session fetches the ticket, so arrow 2 points from the tracker to the session).
+  Blue box = factory process · grey box = external system · cylinder = data store.
+endlegend
 @enduml
 
 @startuml ticket-dataflow-babysitter
@@ -130,8 +140,8 @@ skinparam database {
 }
 
 actor Developer as user
-cloud "Code host + CI" as host
-cloud "Tracker" as tracker
+cloud "Code host + CI\n(GitHub / Bitbucket)" as host
+cloud "Issue tracker\n(Jira / GitHub Issues)" as tracker
 
 rectangle "Poll every 3 min\n(script, no model)" as poll
 rectangle "Workers\ncomments · build · conflicts\nresume (Sonnet)" as fix
@@ -157,6 +167,10 @@ inbox --> user : <b>12</b> important first
 user --> tracker : <b>13</b> post comment\n(after your yes)
 
 legend bottom
+  <b>How to read:</b> an arrow is data moving from source to target, not who acts
+  (the session fetches the ticket, so the arrow points from the tracker to the session).
+  Cloud = external system · rounded box = factory process · cylinder = data store.
+  ----
   <b>1</b>  Tickets done or dropped in the tracker are no longer watched.
   <b>2</b>  Every 3 minutes: git + host REST API, no model. Skipped while you or a worker work on the ticket.
   <b>3</b>  New threads start a comments worker, failed CI a build worker, a conflict a conflicts worker,
