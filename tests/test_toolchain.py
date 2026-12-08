@@ -109,6 +109,14 @@ class SetupServerTest(unittest.TestCase):
             self.assertEqual(setup.default_github_server(self.args(repos=("name=a,url=git@github.com:o/a.git",))),
                              "acme.ghe.com")
 
+    def test_repo_values_lose_one_pair_of_surrounding_quotes(self):
+        r = setup.parse_repo("name=a,url=git@h:o/a.git,suite='./mvnw -B verify',test=\"make test\",format='it''s'")
+        self.assertEqual(r["suite"], "./mvnw -B verify")
+        self.assertEqual(r["test"], "make test")
+        self.assertEqual(r["format_check"], "it''s")
+        self.assertEqual(setup.parse_repo("name=a,url=u,suite=\"'x'\"")["suite"], "'x'")
+        self.assertEqual(setup.parse_repo("name=a,url=u,suite='x\"")["suite"], "'x\"")
+
 
 if __name__ == "__main__":
     unittest.main()

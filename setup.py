@@ -46,10 +46,18 @@ def git_value(key: str) -> str:
     return r.stdout.strip()
 
 
+def unquote(value: str) -> str:
+    """Strip one pair of matching surrounding quotes: a quoted --repo arg keeps suite='..' quotes literally."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
+
+
 def parse_repo(spec: str) -> dict:
     out: dict = {}
     for part in spec.split(","):
         k, _, v = part.partition("=")
+        v = unquote(v)
         if k not in REPO_KEYS:
             raise SystemExit(f"setup: --repo: unknown key {k!r} (known: {', '.join(REPO_KEYS)})")
         field = REPO_KEYS[k]
