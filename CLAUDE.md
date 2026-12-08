@@ -34,12 +34,13 @@ When the hook says AGENT FACTORY NOT SET UP:
 4. Per FAIL or WARN, one short message for all of them, most important first: **what** is needed, **why** (which part
    stops working without it) and **how** to get it (setup.py prints the hint). Rerun until all OK. Docker or a
    toolchain may stay FAIL when the user does not need it yet: say so and go on.
-5. All OK → tell the user it works and to restart Claude in this folder once.
+5. All OK → tell the user it works and to restart once with `./start` in this folder (it loads the side pane).
 
 ## Folder map
 
 | Path | What |
 |---|---|
+| `start` | starts Claude here with the side pane (`claude --plugin-dir mod`) |
 | `bin/factory` | the one CLI for sessions, workers, hooks and the pane (`bin/factory` without args lists commands) |
 | `factory/` | Python core (stdlib only): tracker and host adapters, gate, babysitter, board |
 | `.claude/skills/ticket/` | the ticket flow (`SKILL.md`) and the engineering rules (`rules.md`) |

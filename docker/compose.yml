@@ -1,6 +1,6 @@
 # Agent factory on a machine where only Docker may be installed. From the repo root:
 #   docker compose -f docker/compose.yml up -d --build
-#   docker compose -f docker/compose.yml exec factory bash      (then: cd agent-factory && claude --plugin-dir mod)
+#   docker compose -f docker/compose.yml exec factory bash      (then: agent-factory/start)
 # Logins (claude, gh) and the work (tickets, notes, factory.toml, .factory) live in named volumes: they survive
 # rebuilds and restarts. Docker Desktop restarts the container at login, and the entrypoint restarts the babysitter.
 # Proxy CA certificates: drop *.crt files in docker/certs/ and restart; no rebuild.

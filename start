@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Start Claude in the agent factory with the ticket-board side pane loaded.
+# Plain `claude` works too, but Claude does not load plugins from a project folder on its own, so the pane stays off.
+# Extra arguments go to claude, e.g. `./start --resume`.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+exec claude --plugin-dir mod "$@"

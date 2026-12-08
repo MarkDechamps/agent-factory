@@ -170,7 +170,7 @@ Commands you will use:
 - `bin/factory babysitter status`, `stop`, `once --dry-run`
 - `bin/factory cost`
 - `bin/factory reconcile --fix`
-- `claude --plugin-dir mod`, to start a session with the side pane
+- `./start`, to start a session with the side pane (plain `claude` starts without it)
 
 ## What is not proven yet
 

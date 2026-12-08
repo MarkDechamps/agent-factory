@@ -31,11 +31,13 @@ Only Docker on the machine? Run it all in one container: `docs/DOCKER.md`.
 ## Start
 
 ```
-git clone <this repo> ~/agent-factory && cd ~/agent-factory && claude
+git clone <this repo> ~/agent-factory && ~/agent-factory/start
 ```
 
 On the first start Claude asks which tracker and host you use and which repos tickets touch, writes `factory.toml`
-(`setup.py`), and checks every login. Restart Claude once after that, then: `/ticket <KEY>`.
+(`setup.py`), and checks every login. Restart once after that with `./start`, then: `/ticket <KEY>`.
+
+Always start with `./start`: it loads the ticket-board side pane. Plain `claude` works but has no pane.
 
 Useful commands: `bin/factory board`, `bin/factory inbox`, `bin/factory cost`, `bin/factory babysitter status`.
 Design: `docs/DESIGN.md`. Tests: `python3 -m unittest discover -s tests`.

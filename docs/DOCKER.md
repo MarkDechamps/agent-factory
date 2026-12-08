@@ -32,7 +32,7 @@ again once `factory.toml` exists.
    gh auth setup-git --hostname <server>                    # git then clones over HTTPS with that login
    claude                                                    # log in, then /exit
    ```
-4. Start Claude in the factory with the ticket-board pane: `claude --plugin-dir mod`. On first start it runs setup.
+4. Start Claude in the factory with the ticket-board pane: `./start`. On first start it runs setup.
    Use HTTPS clone URLs (`https://<server>/<owner>/<repo>.git`). Setup takes the GitHub server from `$GH_HOST` or
    the first clone URL, and installs each repo's JDK, Maven and Node (see Toolchains).
 
