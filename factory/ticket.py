@@ -33,7 +33,9 @@ def new(cfg: Config, repo_name: str, key: str, slug: str = "") -> Path:
     if target.exists():
         raise FileExistsError(f"already exists: {target}")
     tdir.mkdir(parents=True, exist_ok=True)
-    run(["git", "clone", "--quiet", "--branch", repo.default_branch, repo.clone_url, str(target)], timeout=900)
+    # autocrlf=input: the working tree keeps the repo's LF even with a global autocrlf=true (WSL: mvnw → /bin/sh^M)
+    run(["git", "clone", "--quiet", "--config", "core.autocrlf=input", "--branch", repo.default_branch,
+         repo.clone_url, str(target)], timeout=900)
     for spec in repo.copy_files:
         src, _, dest = spec.partition(":")
         src_path = Path(expand(src))
