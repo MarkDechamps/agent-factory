@@ -82,7 +82,7 @@ export const register: Register = on => {
       const open = !isFolded(c.key, false)
       return (
         <Box key={c.key} flexDirection="column" marginBottom={1}>
-          <Button plain onPress={toggle(c.key)}>
+          <Button key={`card:${c.key}`} plain onPress={toggle(c.key)}>
             <Text wrap="truncate-end">
               {icon} {open ? '▾' : '▸'} <Text color={color} bold>{c.key}</Text> {c.status}
               <Text dimColor>…{c.title}</Text>
@@ -92,7 +92,7 @@ export const register: Register = on => {
           {open && c.ci !== '' && <Text color={/FAIL|ERROR/i.test(c.ci) ? 'red' : 'green'}>    ci {c.ci}</Text>}
           {c.alerts.map(a => <Text key={a} color="red" wrap="truncate-end">    {a}</Text>)}
           {open && (
-            <Button plain onPress={press => $.ui.copy({ text: c.resume, surface: press.surface })}>
+            <Button key={`copy:${c.key}`} plain onPress={press => $.ui.copy({ text: c.resume, surface: press.surface })}>
               <Text dimColor>    copy: {c.resume}</Text>
             </Button>
           )}
@@ -113,7 +113,7 @@ export const register: Register = on => {
           const open = !isFolded(`group:${g}`, true)
           return (
             <Box key={g} flexDirection="column">
-              <Button plain onPress={toggle(`group:${g}`)}>
+              <Button key={`group:${g}`} plain onPress={toggle(`group:${g}`)}>
                 <Text>{open ? '▾' : '▸'} {g === 'others' ? 'Assigned to others' : 'Unassigned'} ({cs.length})</Text>
               </Button>
               {open && cs.map(cardView)}
