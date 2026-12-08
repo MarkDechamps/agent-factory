@@ -49,7 +49,8 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    Challenge the ticket's and the user's terms against the glossary and the code. Record each decision in
    `decisions.md` as it is made (no ids like D3 in what the user sees), and each resolved term in `<repo>/GLOSSARY.md`
    the same moment. No ADRs: `decisions.md` holds the decisions. Then `plan.md`: numbered steps with files and lines,
-   a cost line per addition beyond the criteria (rules.md, Scope), a `## QA checks` section (1-3 end-to-end scenarios
+   a cost line per addition beyond the criteria (rules.md, Scope), the test that covers each behaviour decision in
+   `decisions.md`, a `## QA checks` section (1-3 end-to-end scenarios
    that tests cannot prove, or "none, covered by <tests>"), and the open questions. With `[acceptance] enabled` in
    `factory.toml`, also a `## Acceptance` section: 1-3 given/when/then scenarios from the ticket's criteria, at the
    tier `project/acceptance.md` names; they become tests before any code and stay locked (QA checks then keep only
