@@ -246,6 +246,28 @@ class BoardTest(unittest.TestCase):
         self.assertIn("1 uncommitted", c.alerts)
         self.assertIn("GH-5", board.render(cfg, board.cards(cfg)))
 
+    def test_fresh_pushed_branch_is_not_push_done(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-5", "api", "gh-5-x")
+        sh("git", "push", "-qu", "origin", "gh-5-x", cwd=path)
+        marks = {s.num: s.mark for s in board.card(cfg, "GH-5").steps}
+        self.assertEqual(marks["9"], "open")
+        commit(path, "app.txt", "x\n")
+        sh("git", "push", "-q", cwd=path)
+        marks = {s.num: s.mark for s in board.card(cfg, "GH-5").steps}
+        self.assertEqual(marks["9"], "done")
+
+    def test_half_made_checkout_does_not_break_the_board(self):
+        cfg, _ = make_root()
+        clone_ticket(cfg, "GH-5", "api", "gh-5-x")
+        half = cfg.tickets_dir / "GH-6-new" / "api"
+        half.mkdir(parents=True)
+        sh("git", "init", "-q", cwd=half)        # a clone in progress: .git exists, HEAD has no commit yet
+        cs = board.cards(cfg)
+        self.assertEqual(sorted(c.key for c in cs), ["GH-5", "GH-6"])
+        six = next(c for c in cs if c.key == "GH-6")
+        self.assertIn("checkout not ready", six.alerts)
+
 
 class InboxTest(unittest.TestCase):
     def test_dedupe_and_done(self):

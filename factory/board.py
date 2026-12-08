@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
@@ -83,10 +84,10 @@ def card(cfg: Config, key: str) -> Card:
         alerts.append(f"{dirty} uncommitted")
     ahead = [c for c in on_branch if git_ok(c.path, "rev-parse", "-q", "--verify", f"origin/{current_branch(c.path)}")
              and git(c.path, "rev-list", "--count", f"origin/{current_branch(c.path)}..HEAD") != "0"]
-    pushed = bool(on_branch) and not ahead and all(
-        git_ok(c.path, "rev-parse", "-q", "--verify", f"origin/{current_branch(c.path)}") for c in on_branch)
     commits = bool(on_branch) and all(
         git(c.path, "rev-list", "--count", f"origin/{cfg.repo(c.repo_name).default_branch}..HEAD") != "0" for c in on_branch)
+    pushed = commits and not ahead and all(
+        git_ok(c.path, "rev-parse", "-q", "--verify", f"origin/{current_branch(c.path)}") for c in on_branch)
     prs = [s for s in states if s.get("pr")]
     merged = bool(prs) and all(s.get("pr_state") == "MERGED" for s in prs)
     posted = merged and all(s.get("merged_posted") for s in prs)
@@ -143,9 +144,17 @@ def card(cfg: Config, key: str) -> Card:
     return Card(key, title, ticket.get("status", ""), who, group, steps, ci, alerts, f"/ticket {key}")
 
 
+def _card_or_placeholder(cfg: Config, key: str) -> Card:
+    """A checkout still being cloned has no HEAD yet: show the ticket instead of failing the whole board."""
+    try:
+        return card(cfg, key)
+    except subprocess.CalledProcessError:
+        return Card(key, "", "", YOU, "mine", [], alerts=["checkout not ready"], resume=f"/ticket {key}")
+
+
 def cards(cfg: Config) -> list[Card]:
     keys = set(workspace.ticket_keys(cfg))
-    out = [card(cfg, k) for k in sorted(keys)]
+    out = [_card_or_placeholder(cfg, k) for k in sorted(keys)]
     return sorted(out, key=lambda c: (c.group != "mine", ORDER.index(c.who), c.key))
 
 
