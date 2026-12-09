@@ -1,6 +1,7 @@
 """Review gate, suite, PR notes, pre-push hook and guard against temp git repos with a bare origin. No network."""
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -300,6 +301,18 @@ class SuiteTest(GitCase):
             self.assertEqual(suite(self.cfg, self.api, log), 0)
         self.assertTrue(has_stamp(self.api, SUITE, self.sha(self.api)))
         self.assertEqual(exit_file(log).read_text().strip(), "0")
+
+    def test_suite_restores_lf_endings_a_global_autocrlf_wrote_as_crlf(self):
+        git(self.api, "config", "core.autocrlf", "true")
+        (self.api / "app.py").unlink()
+        git(self.api, "checkout", "--", "app.py")
+        self.assertIn(b"\r\n", (self.api / "app.py").read_bytes())
+        cfg = dataclasses.replace(self.cfg, repos=(dataclasses.replace(self.cfg.repos[0], suite="! grep -q $'\\r' app.py"),) + self.cfg.repos[1:])
+        log = self.root / "suite.log"
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(suite(cfg, self.api, log), 0)
+        self.assertNotIn(b"\r", (self.api / "app.py").read_bytes())
+        self.assertEqual(git(self.api, "config", "core.autocrlf"), "input")
 
     def test_red_suite_does_not_stamp(self):
         git(self.api, "rm", "-q", "app.py")

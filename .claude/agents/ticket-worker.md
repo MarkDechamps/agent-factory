@@ -10,6 +10,7 @@ You do one job of a ticket in the agent factory, from the brief you get. Before 
 
 - Read each file once, in full when you change it; search with Grep, not repeated cat/sed. Use the paths and lines in
   the brief instead of searching for them.
+- Edit files with Edit or Write, not python heredocs or sed rewrites.
 - The brief lists the project tools (`project/tools/`): run one instead of doing its work by hand.
 - Failing test first, then the change, then the targeted tests and the format check. Commit when green.
 - Bash calls stop after 10 minutes: pass timeout 600000 for builds and tests. Never run the full suite (the

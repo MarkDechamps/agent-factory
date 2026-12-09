@@ -36,6 +36,19 @@ def _finish(log: Path, rc: int) -> int:
     return rc
 
 
+def restore_lf(top: Path) -> list[str]:
+    """Files the repo stores with LF but the tree holds with CRLF (a global core.autocrlf=true on WSL: mvnw then fails
+    with /bin/sh^M) get the repo's endings back; the checkout keeps core.autocrlf=input from now on."""
+    git(top, "config", "core.autocrlf", "input")
+    paths = [line.split("\t", 1)[1] for line in git(top, "ls-files", "--eol").splitlines()
+             if "\t" in line and line.split()[:2] == ["i/lf", "w/crlf"]]
+    for path in paths:
+        (top / path).unlink()
+    if paths:
+        git(top, "checkout", "--", *paths)
+    return paths
+
+
 def suite(cfg: Config, repo_path: str | Path, log: Path | None = None) -> int:
     top, repo = locate(cfg, repo_path)
     log = (log or default_log(top)).resolve()
@@ -52,7 +65,11 @@ def suite(cfg: Config, repo_path: str | Path, log: Path | None = None) -> int:
         log.write_text(f"{PROG}: {problem}\n")
         print(f"{PROG}: {problem}", file=sys.stderr)
         return _finish(log, 2)
+    restored = restore_lf(top)
     with log.open("w") as out:
+        if restored:
+            out.write(f"{PROG}: restored LF endings of {len(restored)} file(s) (core.autocrlf): {' '.join(restored[:5])}\n")
+            out.flush()
         rc = subprocess.run(["bash", "-c", repo.shell(repo.suite)], cwd=top, env=repo.environ(),
                             stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL).returncode
     if rc == 0 and git(top, "rev-parse", "HEAD") == sha and not is_dirty(top):
