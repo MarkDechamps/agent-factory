@@ -273,6 +273,14 @@ class CloseTest(unittest.TestCase):
             ticket.close(self.cfg, "GH-1")
         self.assertFalse(workspace.is_archived(self.cfg, "GH-1"))
 
+    def test_close_accepts_commits_that_reached_the_default_branch(self):
+        merged(self.cfg)
+        commit(self.path, "app.txt", "later\n")
+        sh("git", "push", "-q", "origin", "HEAD:main", cwd=self.path)
+        sh("git", "fetch", "-q", "origin", cwd=self.path)
+        ticket.close(self.cfg, "GH-1")
+        self.assertFalse(self.path.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

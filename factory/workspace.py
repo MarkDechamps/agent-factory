@@ -163,14 +163,15 @@ def running_jobs(cfg: Config, key: str) -> list[str]:
 
 
 def unsaved_work(cfg: Config, co: Checkout) -> str:
-    """Why the checkout holds work that exists nowhere else (dirty tree, commits not on origin); "" when none."""
+    """Why the checkout holds work that exists nowhere else (dirty tree, commits on neither origin/<branch> nor origin/<default>); "" when none."""
     if is_dirty(co.path):
         return f"{co.path} has uncommitted changes"
     branch = current_branch(co.path)
     if branch != cfg.repo(co.repo_name).default_branch:
         upstream = f"origin/{branch}"
-        if not git_ok(co.path, "rev-parse", "-q", "--verify", upstream) or \
-                git(co.path, "rev-list", "--count", f"{upstream}..HEAD") != "0":
+        on_default = git_ok(co.path, "merge-base", "--is-ancestor", "HEAD", f"origin/{cfg.repo(co.repo_name).default_branch}")
+        if not on_default and (not git_ok(co.path, "rev-parse", "-q", "--verify", upstream) or
+                               git(co.path, "rev-list", "--count", f"{upstream}..HEAD") != "0"):
             return f"{co.path}: branch {branch} has commits that are not on origin"
     return ""
 
