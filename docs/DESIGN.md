@@ -30,7 +30,7 @@ tickets/<KEY>-<slug>/<repo>/     one fresh clone per repo the ticket touches
 notes/<KEY>/                     ticket.md decisions.md plan.md progress.md
 notes/<KEY>/review/<repo>/       round-N.json, replies.json, pr-threads.json, posted.json
 notes/<KEY>/state/<repo>.json    babysitter state per repo (flock + atomic write)
-notes/<KEY>/worker.log           one line per babysitter job (summary, cost)
+notes/<KEY>/worker.log           one line per worker run (summary, cost)
 notes/<KEY>/jobs/                the ticket's jobs: <name>.brief.md .job.json .log .exit .md
 notes/archived/<KEY>/            an archived ticket: the whole notes dir, moved once the work is over (`factory notes restore`)
 ```
@@ -57,17 +57,17 @@ Each tick, per ticket repo, for free (git + REST):
 | new/changed PR threads | worker `comments`: fix or answer, gate, suite, push, reply | `babysitter.model` |
 | failed pipeline on HEAD | worker `build`: fix, or rerun once when flaky/infra | `babysitter.model` |
 | conflicts with default branch | worker `conflicts`: merge, resolve both intents, test, gate, suite, push | `babysitter.model` |
-| behind default branch (daily) | script merges and pushes when clean; conflict → `conflicts` job | none |
+| behind default branch (daily) | script merges and pushes when clean; conflict → worker `conflicts` | none |
 | PR merged | worker `merged`: draft the tracker comment (criteria → tests) | `babysitter.cheap_model` |
 | new `deploy_ref` head, per repo with `deployed` (not per ticket) | prod check: live → info item and `deployed` on the merged tickets; failed pipeline, lag past `deploy_minutes` or a failing check → important item, once | none |
 | ticket done/dropped in tracker | stop watching | none |
-| work over: merged + comment posted (+ live with `deployed`), or done/dropped with no checkout | archive: `notes/<KEY>` → `notes/archived/<KEY>`; never with unsaved work, a held lock, a fresh `.active` or open inbox items | none |
+| work over: merged + comment posted (+ live with `deployed`), or done/dropped with no checkout | archive: `notes/<KEY>` → `notes/archived/<KEY>`; never with unsaved work, a held lock, a fresh `.active` or open inbox items; check and move under the ticket lock | none |
 | approved, idle pre-PR ticket (opt-in `resume`) | the phase runner | `babysitter.model` |
 
 A ticket is skipped while an interactive session works on it (`notes/<KEY>/.active` touched by a PostToolUse hook
 within `babysitter.idle_minutes`), while its worker runs (`notes/<KEY>/.worker.lock` held), or with uncommitted or
 unpushed work. An event is marked handled only when the worker succeeded; a failed worker is retried once, then goes
-to the inbox as `important`. Each job has `--max-budget-usd`; a daily budget pauses all jobs and raises one item.
+to the inbox as `important`. Each worker has `--max-budget-usd`; a daily budget pauses all workers and raises one item.
 
 ## Prod check
 
@@ -127,9 +127,12 @@ runs one headless worker on a brief file (`notes/<KEY>/jobs/<name>.brief.md`), r
 factory folder with `--add-dir` on `--cwd`, under the same deny list, budget, cost record and question handling as
 every worker. Files in `notes/<KEY>/jobs/`: `<name>.job.json` (what), `.log`, `.exit` (written after the cleanup),
 `.md` (a worker's report). On the end one inbox item: info when it passed, important when it failed or asked.
-A running job holds `<name>.lock`: the board shows 🔄, the babysitter leaves the ticket alone and counts job workers
+A job holds `<name>.lock` from its start (the starter claims it and hands it to the detached child, so a second job
+of the same name is refused): the board shows 🔄, the babysitter leaves the ticket alone and counts job workers
 against `max_workers`, and the ticket is not archived. Key `factory` is factory work that is no ticket.
-`factory job list [<KEY>]` shows running and finished jobs.
+A failing cleanup fails the job; whatever goes wrong, the job ends with `.exit` and an inbox item. A job that died
+without one (killed, reboot) is found by the babysitter each tick: `.exit` "died" and one important item.
+`factory job list [<KEY>]` shows running and finished jobs, archived tickets' too.
 
 ## Reconcile
 
@@ -165,7 +168,8 @@ Ordering: ❓ first, then 👉, 🔄, ⏳, ✔. One click on a ticket copies its
 - Polling, merges, pushes, posting replies, suite runs: scripts, never an LLM.
 - Worker = one fresh `claude -p` per event or runner phase, no session persistence, its own budget cap.
 - Gate: first round full review on `review.full_model`, later rounds re-check only the delta on `review.delta_model`.
-- Every job's cost lands in `.factory/costs.jsonl`; `factory cost` reports per job type and per ticket.
+- Every worker's cost lands in `.factory/costs.jsonl`; `factory cost` reports per worker kind (`job` for job workers)
+  and per ticket.
 - Self-improving: the PostToolUse hook logs every Bash call of sessions, subagents and headless runs to
   `.factory/calls.jsonl` (ticket from `FACTORY_KEY`, a ticket path, or the session's one ticket). `factory tools
   candidates` normalizes them (paths, keys, shas, quoted text) and counts commands and 2-3 command sequences across

@@ -14,13 +14,19 @@ The interactive Claude session: decides, coordinates and reports, but hands long
 _Avoid_: main agent, session (for the role)
 
 **Worker**:
-One fresh headless run that does exactly one job (a plan step, a fix round, a diagnosis) and ends with a report.
+One fresh headless run that does exactly one task (a plan step, a fix round, a diagnosis) and ends with a report.
+The babysitter starts one per event, by kind (`comments`, `build`, `conflicts`, `merged`).
 _Avoid_: subagent, bot
 
 **Job**:
 Long work the orchestrator hands off detached (`factory job run` for a command, `factory job worker` for a brief): it
 outlives the session, holds a lock while it runs and reports back through the inbox, so `/clear` is always safe.
-_Avoid_: background task, subagent
+_Avoid_: background task, subagent; "job" for a babysitter worker (say worker, of a kind)
+
+**Job worker**:
+A worker started as a job (`factory job worker`): one headless run of a brief file, its report in
+`notes/<KEY>/jobs/<name>.md`; it counts against the babysitter's worker cap.
+_Avoid_: background agent
 
 **Babysitter**:
 The unattended daemon that watches tickets, PRs and prod, and starts workers only on a real event.
