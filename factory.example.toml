@@ -54,6 +54,7 @@ deployed = ""                          # prints the commit sha prod runs; exit !
                                        # (docs/DESIGN.md, Prod check), e.g. "curl -fsS https://app.example.com/version"
 deploy_ref = ""                        # branch whose head should reach prod; "" = default_branch
 deploy_minutes = 30                    # prod may lag a new deploy_ref head this long before it is raised
+# push_default = true                  # Claude may push stamped commits (gate CLEAN + suite green) to default_branch, after the owner's yes
 
 [review]
 full_model = "opus"                    # round 1 and --full

@@ -68,6 +68,7 @@ class Repo:
     deployed: str = ""            # prints the commit sha running in prod; exit != 0 = prod unreachable; "" = no prod check
     deploy_ref: str = ""          # branch whose head should end up in prod; "" = default_branch
     deploy_minutes: int = 30      # how long prod may lag a new deploy_ref head before it is a problem
+    push_default: bool = False    # Claude may push stamped commits to default_branch (finished tickets merge into it)
 
     @property
     def prod_ref(self) -> str:

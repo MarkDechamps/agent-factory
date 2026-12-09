@@ -107,7 +107,7 @@ def fix(cfg: Config, found: list[Finding]) -> list[str]:
     done = []
     for co in workspace.checkouts(cfg):
         if not _hook_ok(co):
-            install_hook(co.path, cfg.repo(co.repo_name).default_branch)
+            install_hook(co.path, cfg.repo(co.repo_name).default_branch, cfg.repo(co.repo_name).push_default)
             done.append(f"reinstalled the pre-push hook in {co.key}/{co.repo_name}")
     gone = {f.key for f in found if f.fixable and "inbox items" in f.text}
     for item in inbox.open_items(cfg):

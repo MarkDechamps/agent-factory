@@ -53,7 +53,7 @@ def new(cfg: Config, repo_name: str, key: str, slug: str = "") -> Path:
         else:
             print(f"warning: {src_path} not found; copy it into {target} by hand", file=sys.stderr)
     from .gate.prepush import install_hook
-    install_hook(target, repo.default_branch)
+    install_hook(target, repo.default_branch, repo.push_default)
     archive.restore(cfg, key)          # a new checkout means the ticket is active again
     workspace.notes(cfg, key)
     return target

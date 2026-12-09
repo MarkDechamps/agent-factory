@@ -375,6 +375,15 @@ class PrePushTest(GitCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("default branch", r.stderr)
 
+    def test_push_to_default_branch_allowed_with_push_default_and_both_stamps(self):
+        prepush.install_hook(self.api, "main", push_default=True)
+        r = self.push("feature:main")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("gate review", r.stderr)
+        self.stamp(REVIEW, SUITE)
+        r = self.push("feature:main")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_stamp_lives_in_the_common_dir(self):
         self.assertEqual(stamp_path(self.api, REVIEW, "abc").parent.parent.name, "factory-stamps")
 
