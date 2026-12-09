@@ -248,6 +248,15 @@ class JobLockTest(unittest.TestCase):
             self.assertTrue(b.busy(co))
         self.assertEqual(b.running_workers(), 0)
 
+    def test_jobs_of_archived_tickets_are_listed_counted_and_swept(self):
+        claim = jobs.prepare(self.cfg, "GH-6", "w", {"kind": jobs.WORKER, "brief": "b", "agent": "ticket-worker",
+                                                     "model": "sonnet"})
+        archive.archive(self.cfg, "GH-6")                 # moved while it runs (by hand, before this fix round)
+        self.assertEqual(jobs.running_workers(self.cfg), 1)
+        self.assertTrue(any(x.startswith("GH-6") and "running" in x for x in jobs.listing(self.cfg)))
+        claim.close()
+        self.assertIn("GH-6/w", jobs.sweep_dead(self.cfg))
+
     def test_running_job_blocks_the_archive(self):
         with json_update(workspace.ticket_state_file(self.cfg, "GH-5")) as t:
             t["category"] = "done"

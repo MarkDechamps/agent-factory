@@ -49,16 +49,17 @@ def _meta_file(d: Path, name: str) -> Path:
     return d / f"{name}{workspace.JOB_META}"
 
 
+def all_dirs(cfg: Config) -> list[Path]:
+    """Every jobs dir: notes/*/jobs and notes/archived/*/jobs."""
+    if not cfg.notes_dir.is_dir():
+        return []
+    return sorted(cfg.notes_dir.glob("*/jobs")) + sorted(workspace.archived_dir(cfg).glob("*/jobs"))
+
+
 def running_workers(cfg: Config) -> int:
     """Job workers running now, over every notes dir: the babysitter counts them against max_workers."""
-    if not cfg.notes_dir.is_dir():
-        return 0
-    count = 0
-    for meta in cfg.notes_dir.glob(f"*/jobs/*{workspace.JOB_META}"):
-        name = workspace.job_name(meta)
-        if read_json(meta, {}).get("kind") == WORKER and is_locked(meta.parent / name):
-            count += 1
-    return count
+    return sum(1 for d in all_dirs(cfg) for meta in d.glob(f"*{workspace.JOB_META}")
+               if read_json(meta, {}).get("kind") == WORKER and is_locked(d / workspace.job_name(meta)))
 
 
 # ---------- starting (the orchestrator's side: returns at once)
@@ -194,7 +195,7 @@ def sweep_dead(cfg: Config) -> list[str]:
     """Jobs that died without a result (killed, a reboot): a meta, no .exit, the lock not held. Each gets `.exit`
     "died" (so it is reported once) and one important inbox item. The babysitter runs this every tick."""
     found = []
-    for d in sorted(cfg.notes_dir.glob("*/jobs")) if cfg.notes_dir.is_dir() else []:
+    for d in all_dirs(cfg):
         key = d.parent.name
         for meta_file in sorted(d.glob(f"*{workspace.JOB_META}")):
             name = workspace.job_name(meta_file)
@@ -215,9 +216,7 @@ def _age(seconds: float) -> str:
 
 
 def listing(cfg: Config, key: str | None = None) -> list[str]:
-    if not cfg.notes_dir.is_dir():
-        return []
-    dirs = [workspace.jobs_path(cfg, key)] if key else sorted(cfg.notes_dir.glob("*/jobs"))
+    dirs = [workspace.jobs_path(cfg, key)] if key else all_dirs(cfg)
     now, out = time.time(), []
     for d in dirs:
         for meta_file in sorted(d.glob(f"*{workspace.JOB_META}")):
