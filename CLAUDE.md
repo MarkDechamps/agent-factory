@@ -2,7 +2,7 @@
 
 Claude takes tickets from plan to merge here: one fresh checkout per ticket repo (`tickets/<KEY>-<slug>/<repo>`), notes
 in `notes/<KEY>/`, a review gate and a full suite before every push, and an unattended babysitter that watches the PR
-until merge. Start or resume a ticket with `/ticket <KEY>`. Design: `docs/DESIGN.md`. Config: `factory.toml`.
+until merge. Start or resume a ticket with `/ticket <KEY>`. Design: `docs/DESIGN.md`. Words: `GLOSSARY.md`. Config: `factory.toml`.
 
 ## You are the orchestrator
 
@@ -44,6 +44,7 @@ When the hook says AGENT FACTORY NOT SET UP:
 
 | Path | What |
 |---|---|
+| `GLOSSARY.md` | the factory's words (owner, worker, step, stamp, live on prod …): use them, add new ones |
 | `start` | starts Claude here with the side pane (`claude --plugin-dir mod`) |
 | `bin/factory` | the one CLI for sessions, workers, hooks and the pane (`bin/factory` without args lists commands) |
 | `factory/` | Python core (stdlib only): tracker and host adapters, gate, babysitter, board |
