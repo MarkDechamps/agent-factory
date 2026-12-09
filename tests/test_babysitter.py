@@ -386,6 +386,32 @@ class BoardTest(unittest.TestCase):
         self.assertIn("checkout not ready", six.alerts)
 
 
+class BoardDeployTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg, _ = make_root()
+        clone_ticket(self.cfg, "GH-5", "api", "gh-5-x")
+        with json_update(workspace.state_file(self.cfg, "GH-5", "api")) as st:
+            st.update(pr=7, pr_state="MERGED")
+
+    def steps(self, cfg):
+        return [(s.num, s.label, s.mark) for s in board.card(cfg, "GH-5").steps][10:]
+
+    def test_without_deployed_the_board_has_no_prod_step(self):
+        self.assertEqual(self.steps(self.cfg), [("11", "PR merged", "done"),
+                                                ("12", "Tracker comment, close here", "current")])
+
+    def test_with_deployed_live_on_prod_follows_the_merge(self):
+        cfg = with_prod_check(self.cfg, "true")
+        self.assertEqual(self.steps(cfg), [("11", "PR merged", "done"), ("12", "Live on prod", "current"),
+                                           ("13", "Tracker comment, close here", "open")])
+        self.assertEqual(board.card(cfg, "GH-5").who, board.OTHERS)
+        with json_update(workspace.state_file(cfg, "GH-5", "api")) as st:
+            st["deployed"] = "abc1234"
+        self.assertEqual(self.steps(cfg)[1:], [("12", "Live on prod", "done"),
+                                               ("13", "Tracker comment, close here", "current")])
+        self.assertEqual(board.card(cfg, "GH-5").who, board.YOU)
+
+
 class InboxTest(unittest.TestCase):
     def test_dedupe_and_done(self):
         cfg, _ = make_root()

@@ -120,7 +120,7 @@ At session start, the hook lists the important items and counts the rest. You se
 `bin/factory inbox done <id>`.
 
 The side pane shows the same thing per ticket without asking. Each ticket shows who has to act (you, working, others,
-approved), the twelve-step checklist with the implementation sub-steps and their commits, the latest CI run, and
+approved), the twelve-step checklist (thirteen with "Live on prod" when the repo has a prod check) with the implementation sub-steps and their commits, the latest CI run, and
 alerts such as uncommitted work or an open question. Tickets assigned to others or to nobody sit in folded groups. The
 pane runs `bin/factory board --json` every ten seconds, which reads only local files, so it costs nothing.
 

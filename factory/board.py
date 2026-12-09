@@ -91,6 +91,8 @@ def card(cfg: Config, key: str) -> Card:
     prs = [s for s in states if s.get("pr")]
     merged = bool(prs) and all(s.get("pr_state") == "MERGED" for s in prs)
     posted = merged and all(s.get("merged_posted") for s in prs)
+    prod = [s for c, s in zip(cos, states) if cfg.repo(c.repo_name).deployed and s.get("pr")]
+    live = merged and all(s.get("deployed") for s in prod)
     approved = bool(prs) and all(s.get("approved") for s in prs if s.get("pr_state") == "OPEN")
 
     impl = _impl_steps(progress)
@@ -107,8 +109,11 @@ def card(cfg: Config, key: str) -> Card:
         ("9", "Push + PR notes", pushed),
         ("10", "Hand over to babysitter", bool(prs)),
         ("11", "PR merged", merged),
-        ("12", "Tracker comment, close here", posted),
     ]
+    if any(cfg.repo(c.repo_name).deployed for c in cos):      # the repo's prod check confirms the merge is live
+        checks.append(("12", "Live on prod", live))
+    checks.append((str(len(checks) + 1), "Tracker comment, close here", posted))
+    you_steps = ("3", "8", "9", checks[-1][0])
     steps = [Step(n, label, "done" if ok else "open") for n, label, ok in checks]
     steps[3].sub = impl
     if prs:                                               # a PR proves the pre-PR steps; open ones were skipped
@@ -138,7 +143,7 @@ def card(cfg: Config, key: str) -> Card:
         who = QUESTION
     elif working:
         who = WORKING
-    elif any(i.level == inbox.IMPORTANT for i in items) or dirty or (current and current.num in ("3", "8", "9", "12")):
+    elif any(i.level == inbox.IMPORTANT for i in items) or dirty or (current and current.num in you_steps):
         who = YOU
     elif approved and not merged:
         who = APPROVED
