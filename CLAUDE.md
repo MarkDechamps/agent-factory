@@ -17,6 +17,8 @@ quick command, a `bin/factory wait`) stay as they are. Keep tool output here sma
 - Never ask for a token, password or key in the chat. Secrets live in files the user makes; you only need the path.
 - Posting as the user (PR notes, tracker comments) and pushing: only after their yes, unless the babysitter does it.
 - Before calling anything done, prove it. Give each conclusion a confidence and what it rests on.
+- The phase runner stops only on a blocking worker question; FYI notes (a worker's own decision) arrive as info.
+  A paused ticket (board ⏸, `bin/factory ticket pause|resume <KEY>`) gets no runner phase, worker or job worker.
 
 ## Session start
 

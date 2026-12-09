@@ -6,7 +6,9 @@ trading away quality, and at low cost.
 - `/ticket <KEY>`: fresh checkout per repo → read the ticket → grill and plan (you approve) → implement with cheap
   workers → review gate → full suite → push → hand over.
 - **Phase runner**: `factory ticket run <KEY>` takes an approved plan to ready-to-push unattended, one fresh headless
-  run per phase, with optional acceptance tests written from the plan's scenarios first and locked.
+  run per phase, with optional acceptance tests written from the plan's scenarios first and locked. Only a blocking
+  worker question stops it; a pause (the board's ⏸ button, `factory ticket pause <KEY>`) stops it after the running
+  phase, and `factory ticket resume <KEY>` continues.
 - **Review gate**: a fresh headless reviewer per commit, with rules taken from the default branch (a branch cannot weaken
   its own review). Findings carry over from round to round; later rounds re-check only the delta on a cheaper model.
 - **Push rule**: Claude can only push a commit the gate stamped CLEAN and the full suite stamped green. A git `pre-push`

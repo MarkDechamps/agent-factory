@@ -55,6 +55,12 @@ A ticket whose work is over (merged, commented and live, or done/dropped with no
 to `notes/archived/<KEY>/`, off the board; restoring brings them back.
 _Avoid_: deleted, closed (closing removes the checkout)
 
+**Paused ticket**:
+A ticket the owner paused "after this step" (the board's pause button, `factory ticket pause`): the running phase
+finishes, then the phase runner stops; no babysitter worker or job worker starts on it until it is resumed, and
+resuming continues where it stopped.
+_Avoid_: stopped, suspended, on hold
+
 **Plan**:
 The owner-approved list of steps for a ticket; nothing is implemented before the approval.
 _Avoid_: design, spec
@@ -127,15 +133,21 @@ Everything that needs the owner, as items: important first, info after.
 _Avoid_: notifications, alerts
 
 **Question**:
-An important inbox item a worker raised that only the owner can answer; the ticket waits for it.
+An important inbox item a worker raised that only the owner can answer and that blocks it (business or scope the plan
+and decisions leave open, a secret, an outward or irreversible action); the ticket waits for it.
 _Avoid_: blocker, alert
+
+**FYI note**:
+An info inbox item for a decision a worker took itself within the plan and the rules (recorded in `decisions.md`),
+which the owner may want to revisit; the run goes on.
+_Avoid_: question (for something that does not block)
 
 **Board**:
 The per-ticket overview in the side pane: who must act, the steps, CI and inbox items.
 _Avoid_: dashboard, status page
 
 **Who must act**:
-The board's verdict per ticket: question, you, working, others, approved or idle.
+The board's verdict per ticket: question, you, working, others, approved, paused or idle.
 
 ## Deploy
 

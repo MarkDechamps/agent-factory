@@ -2,6 +2,7 @@
 
   factory ticket key|new|branches|switch|close ...     ticket checkouts (see factory/ticket.py)
   factory ticket run <KEY> [--detach]                  approved plan → unattended to ready-to-push (factory/runner.py)
+  factory ticket pause|resume <KEY>                    pause after the running phase / continue (factory/pause.py)
   factory job run <KEY> <name> [--cleanup C] -- CMD    detached command; result in the inbox (factory/jobs.py)
   factory job worker <KEY> <name> <brief> [--agent A]  detached headless worker run of a brief; report in the inbox
   factory job list [<KEY>]                             running and finished jobs

@@ -64,7 +64,9 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    `- [x] plan approved <date>` to progress.md. Then ask with AskUserQuestion: run the rest unattended (Recommended)
    or step by step here. Unattended → `bin/factory ticket run <KEY> --detach`: one fresh headless run per phase
    (acceptance tests, each step, gate fixes, suite fixes, retro draft) up to ready-to-push; it never pushes, and the
-   inbox says when it is ready or stuck. Tell the user that and stop. Step by step → stop (phase end).
+   inbox says when it is ready or stopped (only a blocking worker question stops it; FYI notes land in the inbox as
+   info). The owner can pause it after the running phase (`bin/factory ticket pause <KEY>`, the board's ⏸ button) and
+   resume it (`bin/factory ticket resume <KEY>`). Tell the user that and stop. Step by step → stop (phase end).
    **Jobs.** Every worker below is a detached job, never an in-session subagent or background command: write the
    brief to `notes/<KEY>/jobs/<name>.brief.md`, then `bin/factory job worker <KEY> <name> <brief> --cwd <repo>`
    (`--agent ticket-worker`, Sonnet, the default; `--agent ticket-chore`, Haiku, for mechanical work). A long command
@@ -73,7 +75,8 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    report) or `<name>.log` then. `bin/factory job list <KEY>` shows what runs.
 8. **Implement.** One job worker per plan step (`step-N`), never two steps per worker. Brief: read
    notes plan.md, decisions.md, progress.md and the repo skill files (paths) that apply to step N; the project
-   tools list from session start (`bin/factory tools table`), pasted; do only step N (failing test first, targeted tests, commit); tick
+   tools list from session start (`bin/factory tools table`), pasted; never ask what decisions.md or plan.md answer, a
+   choice within the plan goes to decisions.md and the report as FYI; do only step N (failing test first, targeted tests, commit); tick
    `- [x] step N <text> (<sha>)` and rewrite `Next:` in progress.md; report max 10 lines. Docker down → ask the user.
    Done when every step is ticked (or the runner ticked `- [x] implemented`): stop (phase end).
 9. **Review gate.** Commit, then `bin/factory job run <KEY> gate-<repo> -- bin/factory gate review <repo>` and stop;
@@ -111,7 +114,9 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
 The babysitter watches the PR until merged, unattended: new threads, failed CI, conflicts, the daily default-branch
 merge, and the tracker comment draft after merge. What needs the owner lands in the inbox (`bin/factory inbox`) and the
 side pane, important items first. Answer them with the user, record the answer in `decisions.md`, then
-`bin/factory inbox done <id>`.
+`bin/factory inbox done <id>`. FYI items (a worker's own decision) are info: show them, done unless the user wants it
+changed. A paused ticket (`.paused`) gets no workers: resume it with `bin/factory ticket resume <KEY>` on the user's
+word; `bin/factory job worker` refuses it until then.
 
 Merged and the tracker comment posted (`bin/factory tracker post-comment <KEY> notes/<KEY>/merged-comment.md`, only
 after the user's yes) → ask whether to close it here: `bin/factory ticket close <KEY>` (refuses unpushed work; archives

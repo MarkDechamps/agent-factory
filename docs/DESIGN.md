@@ -64,7 +64,7 @@ Each tick, per ticket repo, for free (git + REST):
 | work over: merged + comment posted (+ live with `deployed`), or done/dropped with no checkout | archive: `notes/<KEY>` → `notes/archived/<KEY>`; never with unsaved work, a held lock, a fresh `.active` or open inbox items; check and move under the ticket lock | none |
 | approved, idle pre-PR ticket (opt-in `resume`) | the phase runner | `babysitter.model` |
 
-A ticket is skipped while an interactive session works on it (`notes/<KEY>/.active` touched by a PostToolUse hook
+A paused ticket (Phase runner, Pause) gets no worker and no runner. A ticket is skipped while an interactive session works on it (`notes/<KEY>/.active` touched by a PostToolUse hook
 within `babysitter.idle_minutes`), while its worker runs (`notes/<KEY>/.worker.lock` held), or with uncommitted or
 unpushed work. An event is marked handled only when the worker succeeded; a failed worker is retried once, then goes
 to the inbox as `important`. Each worker has `--max-budget-usd`; a daily budget pauses all workers and raises one item.
@@ -111,9 +111,20 @@ ticket alone while it runs.
 | retro | drafts rule, tool and lesson edits into `notes/<KEY>/retro.md`, applied later only after the owner's OK | none when all rounds were clean |
 | ready | one important inbox item: review, push and hand over in a session | none |
 
-It never pushes: pushing stays the owner's yes. It stops with an inbox item on a worker question, a run that failed
-twice, the gate past `review.max_rounds`, `runner.budget_usd`, or the daily budget; a rerun continues from the
-progress markers and the stamps. Locked acceptance tests: `guard.py` denies edits to them, the hash check is the hard
+It never pushes: pushing stays the owner's yes. It stops with an inbox item on a blocking worker question, a run that
+failed twice, the gate past `review.max_rounds`, `runner.budget_usd`, the daily budget, or a pause; a rerun continues
+from the progress markers and the stamps. A worker's structured output keeps `questions` (blocking: the owner must
+decide; important items, the run stops) apart from `notes` (FYI: a decision it took within the plan and the rules and
+recorded in `decisions.md`; info items, the run goes on). Workers read `decisions.md` and `plan.md` before asking.
+
+**Pause.** `factory ticket pause <KEY>` (the board's ⏸ button) writes `notes/<KEY>/.paused` (archived notes too). The
+runner checks it before every phase (each worker run, review gate round, suite run, acceptance check), so the running
+phase finishes; then it logs `paused after <phase>` in `run.log`, sets progress.md's `Next:` line, records `stopped`
+in the marker and files an info item `<KEY> paused after <phase>`. While paused the babysitter starts no worker and
+no runner on the ticket (it still watches; an event stays unhandled until resume) and `factory job worker` refuses
+it. `factory ticket resume <KEY>` removes the marker and those items, and restarts `ticket run <KEY> --detach` when
+the runner had stopped for the pause; a pause lifted while the phase still runs lets the run go on. The board shows
+⏸ paused, or "pausing" while a phase still runs. Locked acceptance tests: `guard.py` denies edits to them, the hash check is the hard
 gate. Acceptance tests run at the repo's integration-test tier (for Spring: MockMvc on one shared test context),
 never through a browser.
 
@@ -147,7 +158,7 @@ stale inbox items). The babysitter runs it once a day and files the rest as info
 A Claude Code mod beside the chat, fed by `factory board --json` (no LLM). Layout:
 
 ```
-⏳ ▾ 6037 Ready for review…group-proforma        ← who must act: ❓ open question · 👉 you · 🔄 working (session/worker/CI) · ⏳ others · ✔ approved
+⏸ pause ⏳ ▾ 6037 Ready for review…group-proforma  ← pause button (⏸ pause · ⏸ pausing… · ▶ resume); who must act: ❓ open question · 👉 you · 🔄 working (session/worker/CI) · ⏳ others · ✔ approved · ⏸ paused
       ✓ 1 Setup                                      steps: ✓ done · ▶ current · · open · ! needs action · - skipped
       ✓ 4 Implement
         ✓ 4.1 proforma lets group row through (548be…)   sub-steps from progress.md, with commit sha
@@ -161,7 +172,8 @@ A Claude Code mod beside the chat, fed by `factory board --json` (no LLM). Layou
 updated 10:46 · /tickets · ❓ question · 👉 you · 🔄 working · ⏳ others · ✔ approved
 ```
 
-Ordering: ❓ first, then 👉, 🔄, ⏳, ✔. One click on a ticket copies its resume command.
+Ordering: ❓ first, then 👉, 🔄, ⏳, ✔, ⏸. One click on a ticket folds it; the copy row copies its resume command. The
+pause button runs `factory ticket pause|resume <KEY>`.
 
 ## Cost rules
 
