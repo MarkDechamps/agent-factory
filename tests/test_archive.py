@@ -1,5 +1,7 @@
 """Archived tickets: when the babysitter and `ticket close` move notes/<KEY> to notes/archived/<KEY>, and when never."""
+import contextlib
 import dataclasses
+import io
 import os
 import threading
 import unittest
@@ -98,6 +100,22 @@ class ArchiveTest(unittest.TestCase):
         self.assertFalse(self.archived())
         inbox.done(self.cfg, item.id)
         self.assertTrue(self.archived())
+
+    def by_hand(self, *args):
+        with mock.patch.object(archive, "load", return_value=self.cfg), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return archive.main(list(args))
+
+    def test_by_hand_never_with_open_inbox_items_or_a_fresh_active(self):
+        inbox.add(self.cfg, "GH-1", inbox.INFO, "PR #7 merged")
+        self.assertEqual(self.by_hand("archive", "gh-1"), 4)
+        inbox.done(self.cfg, inbox.open_items(self.cfg, "GH-1")[0].id)
+        (self.cfg.notes_dir / "GH-1" / ".active").touch()
+        self.assertEqual(self.by_hand("archive", "gh-1"), 4)
+        self.assertFalse(workspace.is_archived(self.cfg, "GH-1"))
+        (self.cfg.notes_dir / "GH-1" / ".active").unlink()
+        self.assertEqual(self.by_hand("archive", "gh-1"), 0)
+        self.assertTrue(workspace.is_archived(self.cfg, "GH-1"))
 
     def test_dry_run_moves_nothing(self):
         merged(self.cfg)
