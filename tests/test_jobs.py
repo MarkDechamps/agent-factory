@@ -181,7 +181,8 @@ class JobWorkerTest(unittest.TestCase):
         self.assertEqual((d / "step1.exit").read_text().strip(), "0")
         self.assertEqual(texts(self.cfg, "GH-3"),
                          [(inbox.INFO, "job step1 done: step 1 done (abc123). Report: notes/GH-3/jobs/step1.md")])
-        self.assertEqual([(e["kind"], e["key"], e["usd"]) for e in costs.entries(self.cfg)], [("ticket-worker", "GH-3", 0.3)])
+        self.assertEqual([(e["kind"], e["key"], e["repo"], e["job"], e["usd"]) for e in costs.entries(self.cfg)],
+                         [("job", "GH-3", "api", "step1", 0.3)])
         cmd = self.seen["cmd"]
         self.assertEqual(cmd[cmd.index("--model") + 1], "sonnet")
         self.assertIn(str(self.path), cmd)                           # --add-dir the cwd
@@ -200,6 +201,20 @@ class JobWorkerTest(unittest.TestCase):
         got = texts(self.cfg, "GH-3")
         self.assertIn((inbox.IMPORTANT, "Round up or down?"), got)
         self.assertTrue(any(level == inbox.IMPORTANT and "asked 1 question(s)" in t for level, t in got))
+
+    def test_a_factory_job_question_points_to_its_report_not_to_a_ticket(self):
+        out = {"structured_output": {"summary": "stuck", "pushed": "", "questions": ["Which?"], "report": "r"}}
+        claim = jobs.prepare(self.cfg, "factory", "f1", {"kind": jobs.WORKER, "brief": str(self.brief),
+                                                         "agent": "ticket-worker", "model": "sonnet",
+                                                         "cwd": str(self.root)})
+        with mock.patch.object(worker, "run_claude", lambda cmd, cwd, env, stdout, stderr, timeout:
+                               stdout.write(json.dumps(out)) and 0):
+            jobs.execute(self.cfg, "factory", "f1", claim)
+        actions = {i.action for i in inbox.open_items(self.cfg, "factory")}
+        self.assertTrue(actions, actions)
+        self.assertFalse(any("/ticket" in a for a in actions), actions)
+        self.assertIn("answer in a session: notes/factory/jobs/f1.md", actions)
+        self.assertEqual([(e["kind"], e["repo"]) for e in costs.entries(self.cfg)], [("job", "")])
 
     def test_failed_run_is_important_and_writes_no_report(self):
         self.assertEqual(self.start(None, rc=1), jobs.FAILED)

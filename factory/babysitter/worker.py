@@ -158,20 +158,26 @@ def invoke(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str],
 
 
 def _finish(cfg: Config, key: str, where: str, job: str, model: str, out_file: Path, rc: int,
-            started: float) -> dict | None:
-    """After a headless run: record its cost, log it, file its questions. The structured output plus 'usd', or None."""
+            started: float, job_name: str = "", repo: str = "") -> dict | None:
+    """After a headless run: record its cost, log it, file its questions. The structured output plus 'usd', or None.
+    With `job_name` it was a job worker: cost kind "job" with that name and `repo` (the checkout's, or "")."""
     result = _parse(out_file) or {}
     usd = result.get("total_cost_usd", 0.0)
     if result:
-        costs.record(cfg, job, key, where, model, usd, result.get("num_turns", 0))
+        if job_name:
+            costs.record(cfg, "job", key, repo, model, usd, result.get("num_turns", 0), job=job_name)
+        else:
+            costs.record(cfg, job, key, where, model, usd, result.get("num_turns", 0))
     so = result.get("structured_output") or {}
     if not so.get("summary"):
         _log(cfg, key, where, f"{job}: worker failed (exit {rc}, {int(time.time() - started)} s), see {out_file.name}")
         return None
     pushed = f" [pushed {so['pushed']}]" if so.get("pushed") else ""
     _log(cfg, key, where, f"{job}: {' '.join(so['summary'].split())}{pushed} (${usd:.2f})")
+    action = f"answer in a session: /ticket {key}" if key != workspace.FACTORY_KEY else \
+        f"answer in a session: notes/{key}/jobs/{job_name}.md"          # factory work is no ticket
     for q in so.get("questions", []):
-        inbox.add(cfg, key, inbox.IMPORTANT, q, action=f"answer in a session: /ticket {key}")
+        inbox.add(cfg, key, inbox.IMPORTANT, q, action=action)
     return {**so, "usd": usd}
 
 
@@ -230,7 +236,8 @@ def invoke_brief(cfg: Config, key: str, name: str, brief: Path, agent_name: str,
                             cfg.root, {**os.environ, **run_env}, out, err, TIMEOUT["implement"])
         except subprocess.TimeoutExpired:
             rc = 124
-    return _finish(cfg, key, f"job {name}", agent_name, model, out_file, rc, started)
+    return _finish(cfg, key, f"job {name}", agent_name, model, out_file, rc, started, job_name=name,
+                   repo=co.repo_name if co else "")
 
 
 def run_job(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str], marks: dict[str, str]) -> int:

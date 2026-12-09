@@ -9,9 +9,12 @@ from .config import Config
 from .util import append_jsonl, read_jsonl
 
 
-def record(cfg: Config, kind: str, key: str, repo: str, model: str, usd: float, turns: int = 0) -> None:
-    append_jsonl(cfg.state_dir / "costs.jsonl", {"ts": time.time(), "kind": kind, "key": key, "repo": repo,
-                                                 "model": model, "usd": round(usd, 4), "turns": turns})
+def record(cfg: Config, kind: str, key: str, repo: str, model: str, usd: float, turns: int = 0,
+           job: str = "") -> None:
+    """kind: the babysitter worker kind, or "job" for a job worker (then `job` is its name)."""
+    entry = {"ts": time.time(), "kind": kind, "key": key, "repo": repo, "model": model, "usd": round(usd, 4),
+             "turns": turns}
+    append_jsonl(cfg.state_dir / "costs.jsonl", {**entry, "job": job} if job else entry)
 
 
 def entries(cfg: Config) -> list[dict]:
