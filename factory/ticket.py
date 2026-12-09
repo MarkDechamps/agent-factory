@@ -8,6 +8,9 @@ factory ticket skills <repo> <KEY>                → the checkout's skills and 
 factory ticket close <KEY>                        → delete the checkout dir; refuses with unpushed or dirty work. Archives
                                                     the notes first when the ticket's work is over (factory/archive.py)
 factory ticket run <KEY> [--detach]               → after the plan is approved: run the rest unattended to ready-to-push
+factory ticket pause <KEY>                        → pause after this phase: the runner stops before the next one, no new
+                                                    babysitter workers or job workers (factory/pause.py)
+factory ticket resume <KEY>                       → lift the pause; restarts the detached run when it stopped for it
 """
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import archive, repo_skills, workspace
+from . import archive, pause, repo_skills, workspace
 from .config import Config, expand, load
 from .util import current_branch, git, git_ok, run
 
@@ -140,6 +143,18 @@ def main(argv: list[str]) -> int:
         elif cmd == "skills" and len(rest) == 2:
             path = _target(cfg, rest[0], rest[1].upper())
             print(f"skills:\n{repo_skills.index(path) or '(none)'}\nagents:\n{repo_skills.agents(path) or '(none)'}")
+        elif cmd == "pause" and len(rest) == 1:
+            key = workspace.normalize_key(rest[0])
+            if pause.pause(cfg, key) == pause.REQUESTED:
+                print(f"{key}: pause requested; it pauses when the running phase ends")
+            else:
+                print(f"{key}: paused")
+        elif cmd == "resume" and len(rest) == 1:
+            key = workspace.normalize_key(rest[0])
+            if pause.resume(cfg, key):
+                print(f"{key}: resumed; the run continues in the background (notes/{key}/run.log)")
+            else:
+                print(f"{key}: resumed (nothing to restart)")
         elif cmd == "close" and len(rest) == 1:
             tdir, archived = close(cfg, rest[0].upper())
             print(f"deleted {tdir}; " + (f"notes archived ({archived})" if archived else "notes kept"))

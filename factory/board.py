@@ -14,14 +14,15 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import inbox, workspace
+from . import inbox, pause, workspace
 from .config import Config, load
 from .util import current_branch, git, git_common_dir, git_ok, is_locked, read_json
 
-QUESTION, YOU, WORKING, OTHERS, APPROVED, IDLE = "question", "you", "working", "others", "approved", "idle"
-ICON = {QUESTION: "❓", YOU: "👉", WORKING: "🔄", OTHERS: "⏳", APPROVED: "✔", IDLE: "·"}
+QUESTION, YOU, WORKING, OTHERS, APPROVED, PAUSED, IDLE = \
+    "question", "you", "working", "others", "approved", "paused", "idle"
+ICON = {QUESTION: "❓", YOU: "👉", WORKING: "🔄", OTHERS: "⏳", APPROVED: "✔", PAUSED: "⏸", IDLE: "·"}
 MARK = {"done": "✓", "current": "▶", "open": "·", "action": "!", "skipped": "-"}
-ORDER = [QUESTION, YOU, WORKING, OTHERS, APPROVED, IDLE]
+ORDER = [QUESTION, YOU, WORKING, OTHERS, APPROVED, PAUSED, IDLE]
 STEP_RX = re.compile(r"^\s*-\s*\[(?P<x>[ xX])\]\s*step\s+(?P<n>[\w.]+)\s+(?P<text>.*)$", re.IGNORECASE)
 
 
@@ -44,6 +45,7 @@ class Card:
     ci: str = ""
     alerts: list[str] = field(default_factory=list)
     resume: str = ""              # command that continues the ticket
+    pause: str = pause.RUNNING    # running | requested (paused, a phase still runs) | paused
 
 
 def _ticked(progress: str, word: str) -> bool:
@@ -139,8 +141,11 @@ def card(cfg: Config, key: str) -> Card:
     working = (is_locked(notes / ".worker") or workspace.running_jobs(cfg, key)
                or ((notes / ".active").exists() and time.time() - (notes / ".active").stat().st_mtime < 180)
                or "RUNNING" in ci.upper() or "PENDING" in ci.upper())
+    paused = pause.state(cfg, key)
     if any(i.level == inbox.IMPORTANT and i.action.startswith("answer") for i in items):   # a worker asked
         who = QUESTION
+    elif paused == pause.PAUSED:
+        who = PAUSED
     elif working:
         who = WORKING
     elif any(i.level == inbox.IMPORTANT for i in items) or dirty or (current and current.num in you_steps):
@@ -155,7 +160,7 @@ def card(cfg: Config, key: str) -> Card:
         ("unassigned" if not ticket.get("assignee") else "others")
     tdir = workspace.ticket_dir(cfg, key)
     title = tdir.name[len(key) + 1:] if tdir and len(tdir.name) > len(key) else ""
-    return Card(key, title, ticket.get("status", ""), who, group, steps, ci, alerts, f"/ticket {key}")
+    return Card(key, title, ticket.get("status", ""), who, group, steps, ci, alerts, f"/ticket {key}", paused)
 
 
 def _card_or_placeholder(cfg: Config, key: str) -> Card:
@@ -179,7 +184,8 @@ def render(cfg: Config, cs: list[Card]) -> str:
         if c.group != "mine":
             folded[c.group] = folded.get(c.group, 0) + 1
             continue
-        lines.append(f"{ICON[c.who]} ▾ {c.key} {c.status}…{c.title}")
+        pausing = " (pausing after this phase)" if c.pause == pause.REQUESTED else ""
+        lines.append(f"{ICON[c.who]} ▾ {c.key} {c.status}…{c.title}{pausing}")
         for s in c.steps:
             lines.append(f"    {MARK[s.mark]} {s.num} {s.label}")
             lines += [f"      {MARK[x.mark]} {x.num} {x.label}" for x in s.sub]
@@ -188,7 +194,7 @@ def render(cfg: Config, cs: list[Card]) -> str:
         lines += [f"    {a}" for a in c.alerts]
     lines += [f"  ▸ {g.capitalize()} ({n})" for g, n in folded.items()]
     lines.append(f"updated {time.strftime('%H:%M')} · {cfg.tickets_dir.name} · "
-                 + " · ".join(f"{ICON[w]} {w}" for w in (QUESTION, YOU, WORKING, OTHERS, APPROVED)))
+                 + " · ".join(f"{ICON[w]} {w}" for w in (QUESTION, YOU, WORKING, OTHERS, APPROVED, PAUSED)))
     return "\n".join(lines)
 
 

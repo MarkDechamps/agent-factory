@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from .. import archive, costs, deploy, gitops, inbox, jobs, workspace
+from .. import archive, costs, deploy, gitops, inbox, jobs, pause, workspace
 from ..config import Config, Repo, load
 from ..host import CodeHost, PullRequest, Thread, make as make_host
 from ..tracker import Tracker, make as make_tracker
@@ -420,7 +420,7 @@ class Babysitter:
         if not progress.exists():
             return
         t = self.ticket(co.key)
-        if ("plan approved" not in progress.read_text().lower()
+        if (pause.is_paused(self.cfg, co.key) or "plan approved" not in progress.read_text().lower()
                 or t.get("category") != "in_progress" or not t.get("assignee_is_me")
                 or inbox.open_items(self.cfg, co.key)
                 or progress.stat().st_mtime <= float(self.state(co).get("resumed_at", 0))):
@@ -439,6 +439,8 @@ class Babysitter:
     # ---------- starting workers
 
     def start(self, co: workspace.Checkout, job: str, args: dict[str, str], marks: dict[str, str]) -> None:
+        if pause.is_paused(self.cfg, co.key):     # the owner paused it: the event stays unhandled until resume
+            return
         st = self.state(co)
         fails = st.get("failures", {}).get(job, 0)
         if fails >= MAX_FAILURES:

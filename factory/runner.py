@@ -17,7 +17,9 @@ but the notes. Progress lives in notes/<KEY>/progress.md and the gate stamps, so
               clean and nothing repeated)
   ready       an important inbox item: review, push and hand over in a session (pushing needs the owner's yes)
 
-Stops early, with an inbox item: a question from a worker, a run that failed twice, the gate past review.max_rounds,
+Stops early, with an inbox item: a blocking question from a worker (its FYI notes go to the inbox as info, the run
+goes on), a paused ticket (factory/pause.py: checked before every phase, so the running one finishes), a run that
+failed twice, the gate past review.max_rounds,
 runner.budget_usd spent on this ticket since the run started, the daily budget.
 Exit: 0 ready, 1 stopped (see the inbox), 2 usage/state error, 4 another worker holds the ticket.
 """
@@ -31,7 +33,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import calls, costs, inbox, workspace
+from . import calls, costs, inbox, pause, workspace
 from .babysitter import worker
 from .config import Config, load
 from .gate.common import REVIEW, SUITE, has_stamp
@@ -62,6 +64,7 @@ class Runner:
         self.notes = workspace.notes(cfg, key)
         self.cos = workspace.checkouts(cfg, key)
         self.started = time.time()
+        self.last = ""            # the last phase that finished, for "paused after <phase>"
 
     # ---------- plumbing
 
@@ -108,8 +111,22 @@ class Runner:
             raise self.stop(f"Daily budget reached (${today:.2f} of ${self.cfg.babysitter.daily_budget_usd:.2f}): "
                             f"the runner on {self.key} paused.", action="raise babysitter.daily_budget_usd, or wait")
 
+    def check_pause(self, phase: str) -> None:
+        """Before every phase: the owner paused the ticket → stop cleanly, and resume continues from here."""
+        if not pause.is_paused(self.cfg, self.key):
+            return
+        where = f"after {self.last}" if self.last else f"before {phase}"
+        pause.stopped(self.cfg, self.key, where)
+        self.set_next(f"runner paused {where}: factory ticket resume {self.key} continues")
+        inbox.add(self.cfg, self.key, inbox.INFO, f"{self.key} paused {where}",
+                  action=f"factory ticket resume {self.key}")
+        self.say(f"paused {where}")
+        raise Stop("paused")
+
     def job(self, co: workspace.Checkout, job: str, args: dict[str, str] | None = None) -> dict:
-        """One headless run, retried once when it fails; stops on questions or a dirty tree."""
+        """One headless run, retried once when it fails; stops on blocking questions or a dirty tree; FYI notes
+        (filed as info by worker.invoke) do not stop it."""
+        self.check_pause(f"{co.repo_name}: {job}")
         so = None
         for _ in range(2):
             self.check_budget()
@@ -124,6 +141,9 @@ class Runner:
         dirty = [c.repo_name for c in self.cos if is_dirty(c.path)]
         if dirty:
             raise self.stop(f"The runner's '{job}' run left uncommitted changes in {', '.join(dirty)}.")
+        self.last = f"{co.repo_name}: {job}"
+        if so.get("notes"):
+            self.say(f"{len(so['notes'])} FYI note(s) in the inbox; the run goes on")
         if so.get("questions"):
             self.say(f"stopped: {len(so['questions'])} question(s) in the inbox")
             raise Stop("questions")
@@ -231,7 +251,9 @@ class Runner:
             return
         for attempt in range(FIX_ATTEMPTS + 1):
             self.check_lock(co, entry)
+            self.check_pause(f"{co.repo_name}: acceptance tests")
             rc, seconds, log = self.run_acceptance(co, entry)
+            self.last = f"{co.repo_name}: acceptance tests"
             if rc == 0:
                 break
             if attempt == FIX_ATTEMPTS:
@@ -272,10 +294,12 @@ class Runner:
         while True:
             head = git(co.path, "rev-parse", "HEAD")
             if not has_stamp(co.path, REVIEW, head):
+                self.check_pause(f"{co.repo_name}: review gate")
                 self.check_budget()
                 rc = self.script([sys.executable, "-m", "factory.gate.review", str(co.path), "--key", self.key],
                                  self.notes / f"gate-{co.repo_name}.log", env=env_without_claude())
                 self.say(f"{co.repo_name}: review gate exit {rc}")
+                self.last = f"{co.repo_name}: review gate"
                 if rc == 1:
                     rounds += 1
                     if rounds > self.cfg.review.max_rounds:
@@ -295,9 +319,11 @@ class Runner:
             if has_stamp(co.path, SUITE, head):
                 return
             log = self.notes / f"suite-{co.repo_name}.log"
+            self.check_pause(f"{co.repo_name}: full suite")
             rc = self.script([sys.executable, "-m", "factory.gate.suite", str(co.path), "--log", str(log)],
                              self.notes / f"suite-{co.repo_name}.out", env=env_without_claude())
             self.say(f"{co.repo_name}: full suite exit {rc}")
+            self.last = f"{co.repo_name}: full suite"
             if rc == 0:
                 continue
             suite_fixes += 1

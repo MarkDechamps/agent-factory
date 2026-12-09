@@ -9,7 +9,7 @@ factory job run <KEY> <name> [--cleanup '<cmd>'] -- <command...>
 factory job worker <KEY> <name> <brief-file> [--agent ticket-worker|ticket-chore] [--model sonnet|haiku|opus] [--cwd DIR]
     one headless worker run of the brief (role and model from .claude/agents/<agent>.md, --model overrides; cost
     recorded, questions to the inbox); its final report goes to notes/<KEY>/jobs/<name>.md and an inbox item
-    points to it (important when it failed or asked questions)
+    points to it (important when it failed or asked questions). Refused (exit 4) while the ticket is paused
 factory job list [<KEY>]
     running and finished jobs with exit and age
 
@@ -32,7 +32,7 @@ import traceback
 from pathlib import Path
 from typing import IO
 
-from . import archive, inbox, workspace
+from . import archive, inbox, pause, workspace
 from .config import Config, load
 from .util import env_without_claude, hold_lock, is_locked, read_json, write_json
 
@@ -278,6 +278,10 @@ def main(argv: list[str]) -> int:
             if not brief.is_file():
                 raise ValueError(f"no brief file {brief}")
             cfg, key, name = load(), workspace.normalize_key(rest[0]), rest[1]
+            if pause.is_paused(cfg, key):
+                print(f"job: {key} is paused: no new worker runs on it. `factory ticket resume {key}` first.",
+                      file=sys.stderr)
+                return BUSY
             model = model_opt or worker.agent(agent_name)[0]
             claim = prepare(cfg, key, name, {"kind": WORKER, "brief": str(brief), "agent": agent_name,
                                              "model": model, "cwd": str(cwd)})
