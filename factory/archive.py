@@ -6,7 +6,7 @@ factory notes restore <KEY>    move an archived ticket back to notes/<KEY> (a no
 
 The work is over when (a) every PR is merged, the tracker comment is posted (`merged_posted`) and, per repo with
 `deployed`, the merge is live on prod; or (b) the tracker says done/dropped and no checkout is left. The babysitter
-archives such a ticket each tick and `factory ticket close` right after deleting the checkout, but never while a
+archives such a ticket each tick and `factory ticket close` just before deleting the checkout, but never while a
 checkout has a dirty tree or unpushed commits, a worker, runner or job lock is held, `.active` is fresh, or inbox
 items for the ticket are open. The readiness check and the move run under the ticket lock (workspace.ticket_lock),
 which every writer that creates or moves notes/<KEY> takes too. Should both notes/<KEY> and notes/archived/<KEY> exist
@@ -34,8 +34,9 @@ def keys(cfg: Config) -> list[str]:
     return sorted(k for k in found if k != workspace.FACTORY_KEY and not workspace.is_archived(cfg, k))
 
 
-def work_over(cfg: Config, key: str) -> str:
-    """Why the ticket's work is over, "" while it is not."""
+def work_over(cfg: Config, key: str, closing: bool = False) -> str:
+    """Why the ticket's work is over, "" while it is not. `closing`: its checkout is about to be deleted (ticket
+    close, after checking it holds no unsaved work), so it counts as gone."""
     notes = workspace.notes_path(cfg, key)
     states = {r.name: read_json(notes / "state" / f"{r.name}.json", {}) for r in cfg.repos}
     prs = {name: st for name, st in states.items() if st.get("pr")}
@@ -43,7 +44,7 @@ def work_over(cfg: Config, key: str) -> str:
             all(st.get("deployed") for name, st in prs.items() if cfg.repo(name).deployed):
         return "merged, tracker comment posted" + (", live on prod" if any(cfg.repo(n).deployed for n in prs) else "")
     category = read_json(notes / "state" / "_ticket.json", {}).get("category", "")
-    if category in ("done", "dropped") and not workspace.checkouts(cfg, key):
+    if category in ("done", "dropped") and (closing or not workspace.checkouts(cfg, key)):
         return f"{category} in the tracker, no checkout left"
     return ""
 
@@ -66,11 +67,11 @@ def blockers(cfg: Config, key: str, by_hand: bool = False) -> list[str]:
     return out
 
 
-def ready(cfg: Config, key: str) -> str:
+def ready(cfg: Config, key: str, closing: bool = False) -> str:
     """Why the ticket can be archived now, "" when it cannot."""
     if key == workspace.FACTORY_KEY or workspace.is_archived(cfg, key) or not (cfg.notes_dir / key).is_dir():
         return ""
-    why = work_over(cfg, key)
+    why = work_over(cfg, key, closing)
     return why if why and not blockers(cfg, key) else ""
 
 

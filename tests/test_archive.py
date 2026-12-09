@@ -225,6 +225,14 @@ class CloseTest(unittest.TestCase):
         self.assertEqual(why, "")
         self.assertTrue((self.cfg.notes_dir / "GH-1").is_dir())
 
+    def test_close_keeps_the_checkout_when_archiving_fails(self):
+        tracker_says(self.cfg, "GH-1", "done")
+        with mock.patch.object(archive.shutil, "move", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                ticket.close(self.cfg, "GH-1")
+        self.assertTrue((self.path / ".git").exists())
+        self.assertTrue((self.cfg.notes_dir / "GH-1").is_dir())
+
     def test_close_refuses_unpushed_work_and_archives_nothing(self):
         merged(self.cfg)
         commit(self.path, "app.txt", "later\n")

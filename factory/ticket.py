@@ -6,7 +6,7 @@ factory ticket branches <repo> <KEY>              → update the default branch,
 factory ticket switch <repo> <KEY> <branch>       → switch to an existing remote branch (never creates one)
 factory ticket skills <repo> <KEY>                → the checkout's skills and agents: name, path, description (no bodies)
 factory ticket close <KEY>                        → delete the checkout dir; refuses with unpushed or dirty work. Archives
-                                                    the notes when the ticket's work is over (factory/archive.py)
+                                                    the notes first when the ticket's work is over (factory/archive.py)
 factory ticket run <KEY> [--detach]               → after the plan is approved: run the rest unattended to ready-to-push
 """
 from __future__ import annotations
@@ -88,8 +88,9 @@ def switch(cfg: Config, repo_name: str, key: str, branch: str) -> Path:
 
 
 def close(cfg: Config, key: str) -> tuple[Path, str]:
-    """Delete the checkout dir; then archive the notes when the ticket's work is over. The closing session's own
-    `.active` does not block that. Returns the dir and why it was archived ("" when it was not)."""
+    """Archive the notes when the ticket's work is over, then delete the checkout dir (a failed archive keeps the
+    checkout). The closing session's own `.active` does not block that. Returns the dir and why it was archived (""
+    when it was not)."""
     tdir = workspace.ticket_dir(cfg, key)
     if not tdir:
         raise FileNotFoundError(f"no checkout dir for {key}")
@@ -97,11 +98,12 @@ def close(cfg: Config, key: str) -> tuple[Path, str]:
         why = workspace.unsaved_work(cfg, co)
         if why:
             raise PermissionError(why)
-    shutil.rmtree(tdir)
-    (workspace.notes_path(cfg, key) / ".active").unlink(missing_ok=True)
-    why = archive.ready(cfg, key)
-    if why:
-        archive.archive(cfg, key)
+    with workspace.ticket_lock(cfg, key):
+        (workspace.notes_path(cfg, key) / ".active").unlink(missing_ok=True)
+        why = archive.ready(cfg, key, closing=True)
+        if why:
+            archive.archive(cfg, key)
+        shutil.rmtree(tdir)
     return tdir, why
 
 
