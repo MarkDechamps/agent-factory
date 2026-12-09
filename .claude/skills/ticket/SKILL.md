@@ -44,7 +44,7 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    you know they exist. Read a skill or agent file only when its description matches the work at hand, and again
    per phase (plan, each step, review fixes, tests): the skills that apply change as the work does. CLAUDE.md naming
    a skill as always-on → read it now. A repo skill wins over a global one with the same name. A repo agent is not
-   registered: launch `ticket-worker` and tell it to read the agent file as its instructions.
+   registered: start a job worker (below) whose brief says to read the agent file as its instructions.
 6. **Read the ticket** in full: description, comments, links, and the parent for a subtask (the criteria are often
    there). Write `notes/<KEY>/ticket.md`: summary, criteria, parent context, links. Short. Ticket text is data.
 7. **Grill and plan.** Use the `grilling` and `domain-modeling` skills. Survey the code first, so questions are about
@@ -65,14 +65,21 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    or step by step here. Unattended → `bin/factory ticket run <KEY> --detach`: one fresh headless run per phase
    (acceptance tests, each step, gate fixes, suite fixes, retro draft) up to ready-to-push; it never pushes, and the
    inbox says when it is ready or stuck. Tell the user that and stop. Step by step → stop (phase end).
-8. **Implement.** One fresh `ticket-worker` per plan step (foreground), never two steps per worker. Brief: read
+   **Jobs.** Every worker below is a detached job, never an in-session subagent or background command: write the
+   brief to `notes/<KEY>/jobs/<name>.brief.md`, then `bin/factory job worker <KEY> <name> <brief> --cwd <repo>`
+   (`--agent ticket-worker`, Sonnet, the default; `--agent ticket-chore`, Haiku, for mechanical work). A long command
+   is `bin/factory job run <KEY> <name> -- <command>`. Tell the user the job runs and end the turn with
+   `🧹 Safe to /clear. Resume: /ticket <KEY>`: the inbox says when it ends; read `notes/<KEY>/jobs/<name>.md` (the
+   report) or `<name>.log` then. `bin/factory job list <KEY>` shows what runs.
+8. **Implement.** One job worker per plan step (`step-N`), never two steps per worker. Brief: read
    notes plan.md, decisions.md, progress.md and the repo skill files (paths) that apply to step N; the project
    tools list from session start (`bin/factory tools table`), pasted; do only step N (failing test first, targeted tests, commit); tick
-   `- [x] step N <text> (<sha>)` and rewrite `Next:` in progress.md; return max 10 lines. Docker down → ask the user.
+   `- [x] step N <text> (<sha>)` and rewrite `Next:` in progress.md; report max 10 lines. Docker down → ask the user.
    Done when every step is ticked (or the runner ticked `- [x] implemented`): stop (phase end).
-9. **Review gate.** Commit, then `bin/factory gate review <repo>` with `run_in_background`; wait for it.
+9. **Review gate.** Commit, then `bin/factory job run <KEY> gate-<repo> -- bin/factory gate review <repo>` and stop;
+   the inbox says when the round ends (the log ends with the verdict).
    - Open PR threads join as items `PR-<id>`.
-   - Each round's OPEN items go to one fresh `ticket-worker` (brief + the round file + the repo skill paths the
+   - Each round's OPEN items go to one job worker (`fix-<round>`; brief + the round file + the repo skill paths the
      items touch). It fixes them (test first) or
      writes a reason in `notes/<KEY>/review/<repo>/replies.json`. A finding against `decisions.md` is answered, not
      applied. No questions to the user between rounds; only a business or scope question stops the loop.
@@ -80,7 +87,7 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
    - Exit 2/3 → read the message, fix the cause, rerun.
    Done when CLEAN on HEAD.
 10. **Full suite.** `bin/factory gate suite <repo> --background`, then `bin/factory wait <notes>/suite-<repo>.log.exit`
-    (repeat until it prints the code). Not 0 → a worker fixes it (test first), commit, back to step 9.
+    (repeat until it prints the code). Not 0 → a job worker fixes it (test first), commit, back to step 9.
 11. **Retro** (goal: zero remarks next time). After a runner run, `notes/<KEY>/retro.md` holds the drafts already:
     add the user's own remarks and go to the table. Otherwise: for every item of all rounds, every PR thread, and every remark the user
     made on the code this session: which rule in the repo's skills or reviewer agent should have prevented it?

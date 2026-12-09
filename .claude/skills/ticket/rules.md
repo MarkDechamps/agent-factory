@@ -1,6 +1,6 @@
 # Engineering rules
 
-Every agent that changes code here follows these rules: the interactive session, its subagents and the babysitter's
+Every agent that changes code here follows these rules: the interactive session, its job workers and the babysitter's
 headless workers. The repo's own CLAUDE.md and skills come on top; where they are stricter, they win.
 
 ## Judgment

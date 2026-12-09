@@ -6,8 +6,11 @@ until merge. Start or resume a ticket with `/ticket <KEY>`. Design: `docs/DESIGN
 
 ## You are the orchestrator
 
-This session decides, coordinates and reports. Long work goes to subagents (`ticket-worker`, `ticket-chore`),
-the gate, the babysitter or scripts. Keep tool output here small. Engineering rules: `.claude/skills/ticket/rules.md`.
+This session decides, coordinates and reports. Long work goes to detached jobs (`bin/factory job worker` for a brief,
+`bin/factory job run` for a command), the phase runner, the gate or the babysitter: never to an in-session background
+agent or command, so `/clear` is safe at any moment. Results come back through the inbox. Short foreground calls (a
+quick command, a `bin/factory wait`) stay as they are. Keep tool output here small. Engineering rules:
+`.claude/skills/ticket/rules.md`.
 
 - Plan first: no implementation before the user approved `notes/<KEY>/plan.md`.
 - Ask only what code, history and config cannot answer: business, scope, secrets, outward or irreversible actions.
@@ -50,7 +53,7 @@ When the hook says AGENT FACTORY NOT SET UP:
 | `factory/` | Python core (stdlib only): tracker and host adapters, gate, babysitter, board |
 | `.claude/skills/ticket/` | the ticket flow (`SKILL.md`) and the engineering rules (`rules.md`) |
 | `.claude/skills/grilling/`, `domain-modeling/` | copies of Matt Pocock's skills the ticket flow uses (the container has no global skills) |
-| `.claude/agents/` | `ticket-worker` (Sonnet, one step or fix round), `ticket-chore` (Haiku, mechanical) |
+| `.claude/agents/` | roles of job workers: `ticket-worker` (Sonnet, one step or fix round), `ticket-chore` (Haiku, mechanical) |
 | `project/` | this project's lessons, generated tools, merged-comment example: grows with every retro |
 | `tickets/`, `notes/` | checkouts and per-ticket notes (gitignored) |
 | `mod/` | the ticket-board side pane |
