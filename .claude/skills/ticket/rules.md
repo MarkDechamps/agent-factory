@@ -12,6 +12,9 @@ headless workers. The repo's own CLAUDE.md and skills come on top; where they ar
 - A bug or edge case you find is never only a note: fix it, or ask whether it is in scope. "Existing code does the same"
   makes nothing acceptable: copying a pattern copies its bugs.
 - After every change (review fixes too), check each known edge case and each flow the change touches again.
+- A template or caller starts reading a new field → find every producer of that object and set it in each, with a
+  test per page or caller. One producer missed = a page that silently loses the feature.
+- You change a rule → grep the comments, docs and test names that state the old rule and update them in the same step.
 - UI: list the states (open/closed, first/second open, save/cancel/error, before/after load) and test the sequences
   across them ("do X, then open again"), not only the default state.
 
@@ -40,6 +43,10 @@ headless workers. The repo's own CLAUDE.md and skills come on top; where they ar
 - Per change: the changed test classes, the affected integration tests and the format check. The full suite runs once,
   on the final HEAD, before the push (`factory gate suite`).
 - A test that pre-fills data another use case writes covers the criterion only when a test also runs that writer.
+- A permission rule changed in N places gets a deny-test in each of the N places (allowed → 200, other actor → 403).
+- An access rule changes → in the first step, grep the tests for the old actor (e.g. a role that loses the right) and
+  switch them; don't let the full suite find them.
+- A test's actor or setup changes → rename it and drop leftover annotations in the same edit. Its name must stay true.
 
 ## Commits, review, push
 
