@@ -14,7 +14,7 @@ paths and `git -C <repo>`.
 
 Show it in every ticket report (✅ done with proof · ▶️ current · ⬜ open · ⏭️ skipped). `bin/factory board` shows it too.
 
-1 Setup · 2 Read ticket · 3 Grill + plan (approved) · 4 Implement · 5 Full suite · 6 Commit · 7 Gate CLEAN ·
+1 Setup · 2 Read ticket · 3 Grill + plan (approved) · 4 Implement · 5 Commit · 6 Gate CLEAN · 7 Full suite ·
 8 Skill retro · 9 Push + PR notes · 10 Hand over · 11 Merged · 12 Tracker comment, close here
 
 Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn with
