@@ -2,7 +2,8 @@
 
 session-start  → not set up: tell Claude to run first start. Else: start the babysitter, show what needs the owner.
 activity       → PostToolUse: touch notes/<KEY>/.active for each ticket checkout the tool call touched, so the
-                 babysitter leaves a ticket alone while a session works on it.
+                 babysitter leaves a ticket alone while a session works on it. The mark holds the session id, so
+                 `ticket close` can tell its own mark from another session's.
 """
 from __future__ import annotations
 
@@ -66,13 +67,13 @@ def activity(data: dict) -> int:
                 keys.add(co.key)
     from . import calls
     calls.record(cfg, data, keys)
-    now = time.time()
+    now, session = time.time(), str(data.get("session_id", ""))
     for key in keys:
         with workspace.ticket_lock(cfg, key):         # never recreate notes/<KEY> while it is being archived
             active = workspace.notes(cfg, key) / ".active"
-            if active.exists() and now - active.stat().st_mtime < 60:
+            if active.exists() and now - active.stat().st_mtime < 60 and active.read_text() == session:
                 continue
-            active.touch()
+            active.write_text(session)
     return 0
 
 

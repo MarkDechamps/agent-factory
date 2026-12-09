@@ -11,6 +11,7 @@ factory ticket run <KEY> [--detach]               → after the plan is approved
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import sys
@@ -99,12 +100,22 @@ def close(cfg: Config, key: str) -> tuple[Path, str]:
         if why:
             raise PermissionError(why)
     with workspace.ticket_lock(cfg, key):
-        (workspace.notes_path(cfg, key) / ".active").unlink(missing_ok=True)
+        _drop_own_mark(cfg, key)
         why = archive.ready(cfg, key, closing=True)
         if why:
             archive.archive(cfg, key)
         shutil.rmtree(tdir)
     return tdir, why
+
+
+def _drop_own_mark(cfg: Config, key: str) -> None:
+    """Delete `.active` when the closing session wrote it (the activity hook stores the session id; Claude Code puts
+    the same id in CLAUDE_CODE_SESSION_ID). Another session's recent mark stays and blocks the archive; the babysitter
+    archives once it is stale."""
+    active = workspace.notes_path(cfg, key) / ".active"
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if session and active.is_file() and active.read_text().strip() == session:
+        active.unlink()
 
 
 def main(argv: list[str]) -> int:

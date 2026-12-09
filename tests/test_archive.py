@@ -1,10 +1,11 @@
 """Archived tickets: when the babysitter and `ticket close` move notes/<KEY> to notes/archived/<KEY>, and when never."""
 import dataclasses
+import os
 import threading
 import unittest
 from unittest import mock
 
-from factory import archive, board, inbox, jobs, reconcile, ticket, workspace
+from factory import archive, board, hooks, inbox, jobs, reconcile, ticket, workspace
 from factory.babysitter import daemon
 from factory.util import is_locked, json_update, locked
 
@@ -212,12 +213,26 @@ class CloseTest(unittest.TestCase):
         sh("git", "push", "-qu", "origin", "gh-1-x", cwd=self.path)
         workspace.notes(self.cfg, "GH-1")
 
+    def mark(self, session):
+        with mock.patch.object(hooks, "load", return_value=self.cfg):
+            hooks.activity({"tool_name": "Read", "session_id": session, "tool_input": {"file_path": str(self.path)}})
+
     def test_close_of_a_done_ticket_archives_despite_the_closing_session(self):
         tracker_says(self.cfg, "GH-1", "done")
-        (self.cfg.notes_dir / "GH-1" / ".active").touch()
-        _, why = ticket.close(self.cfg, "GH-1")
+        self.mark("me")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "me"}):
+            _, why = ticket.close(self.cfg, "GH-1")
         self.assertIn("done in the tracker", why)
         self.assertTrue(workspace.is_archived(self.cfg, "GH-1"))
+
+    def test_close_leaves_another_sessions_mark_and_the_notes(self):
+        tracker_says(self.cfg, "GH-1", "done")
+        self.mark("other")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "me"}):
+            _, why = ticket.close(self.cfg, "GH-1")
+        self.assertEqual(why, "")
+        self.assertEqual((self.cfg.notes_dir / "GH-1" / ".active").read_text(), "other")
+        self.assertFalse(self.path.exists())                    # the checkout goes; the babysitter archives later
 
     def test_close_of_an_open_ticket_keeps_the_notes(self):
         tracker_says(self.cfg, "GH-1", "in_progress")
