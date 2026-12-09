@@ -14,12 +14,12 @@ import sys
 import time
 from pathlib import Path
 
-from .. import costs, gitops, inbox, workspace
-from ..config import Config, load
+from .. import costs, deploy, gitops, inbox, workspace
+from ..config import Config, Repo, load
 from ..host import CodeHost, PullRequest, Thread, make as make_host
 from ..tracker import Tracker, make as make_tracker
 from ..util import (ApiError, current_branch, git, git_ok, is_dirty, is_locked, json_update, locked,
-                    merge_in_progress, read_json, run)
+                    merge_in_progress, read_json, run, write_json)
 
 TRACKER_SYNC_SECONDS = 900
 MAX_FAILURES = 2
@@ -64,6 +64,13 @@ class Babysitter:
                     open_prs += 1
             except (ApiError, subprocess.CalledProcessError, subprocess.TimeoutExpired, gitops.MergeError) as e:
                 self.say(f"{co.key}/{co.repo_name}: {type(e).__name__}: {str(e)[:300]}")
+        for repo in self.cfg.repos:
+            if not repo.deployed:
+                continue
+            try:
+                self.check_deploy(repo)
+            except (ApiError, OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+                self.say(f"{repo.name}: prod check: {type(e).__name__}: {str(e)[:300]}")
         return open_prs
 
     def daily_reconcile(self) -> None:
@@ -117,7 +124,8 @@ class Babysitter:
         slug = self.host.repo_slug(git(co.path, "remote", "get-url", "origin"))
         pr = self.host.pr_for_branch(slug, branch)
         self.set_state(co, branch=branch, pr=pr.id if pr else None, pr_state=pr.state if pr else "",
-                       pr_url=pr.url if pr else "", approved=bool(pr and pr.approved))
+                       pr_url=pr.url if pr else "", approved=bool(pr and pr.approved),
+                       merge_sha=pr.merge_sha if pr else "")
         if pr and pr.state == "MERGED":
             if category != "done":
                 self.after_merge(co, slug, pr)
@@ -308,6 +316,80 @@ class Babysitter:
                   f"what conventions they show.", action=f"retro in a session: /ticket {co.key}")
         return "Commits by teammates on the PR (mention what they changed where it matters):\n" + \
             "\n".join("  " + line.split("\t", 2)[2] for line in lines)
+
+    # ---------- prod deploy (repos with `deployed`): once per tick per repo, not per checkout
+
+    def check_deploy(self, repo: Repo) -> None:
+        """Is the newest prod_ref head running in prod? Each finding goes to the inbox once per head."""
+        path = self.cfg.state_dir / f"deploy-{repo.name}.json"
+        st = read_json(path, {})
+        head = deploy.head(repo)
+        if not head:
+            self.say(f"{repo.name}: prod check: no branch '{repo.prod_ref}' on origin")
+            return
+        if st.get("sha") != head:
+            st = {"sha": head, "seen_at": time.time(), "status": "pending", "reported": [],
+                  "check_down": st.get("check_down", False)}
+            self.say(f"{repo.name}: new {repo.prod_ref} head {head[:8]}, waiting for prod")
+        reported, short = set(st["reported"]), head[:8]
+        ci = self.host.pipeline(self.host.repo_slug(repo.clone_url), repo.prod_ref)
+        ci = ci if ci and ci.sha == head else None
+        if ci and ci.result in ("FAILED", "ERROR") and "failed" not in reported:
+            st["status"] = "failed"
+            self.report(repo, inbox.IMPORTANT, f"{repo.name} {short} build/deploy failed: {ci.url}",
+                        "look at it in a session")
+            reported.add("failed")
+        ok, out = deploy.prod_sha(repo)
+        if not ok:
+            if not st.get("check_down"):
+                self.report(repo, inbox.IMPORTANT, f"{repo.name}: the prod check (`deployed`) failed: {out}",
+                            "look at prod, or fix [[repos]] deployed in factory.toml")
+            st["check_down"] = True
+        elif deploy.matches(out, head):
+            st.update(check_down=False, status="live")
+            keys = self.mark_deployed(repo, head)
+            if "live" not in reported:
+                self.report(repo, inbox.INFO, f"{repo.name} {short} is live on prod"
+                            + (f" ({', '.join(keys)})" if keys else ""))
+                reported.add("live")
+            elif keys:
+                self.say(f"{repo.name}: {', '.join(keys)} live on prod")
+        else:
+            st["check_down"] = False
+            late = time.time() - st["seen_at"] > repo.deploy_minutes * 60
+            building = ci is not None and ci.state in ("PENDING", "RUNNING")
+            if late and not building and not reported & {"failed", "late"}:
+                st["status"] = "late"
+                since = time.strftime("%H:%M", time.localtime(st["seen_at"]))
+                self.report(repo, inbox.IMPORTANT, f"{repo.name}: prod runs {out[:8]}, expected {short} since {since}",
+                            "look at it in a session")
+                reported.add("late")
+        st["reported"] = sorted(reported)
+        if not self.dry_run:
+            write_json(path, st)
+
+    def report(self, repo: Repo, level: str, text: str, action: str = "") -> None:
+        if self.dry_run:
+            self.say(f"would add {level} inbox item: {text}")
+            return
+        self.say(text)
+        inbox.add(self.cfg, "", level, text, action=action)
+
+    def mark_deployed(self, repo: Repo, live: str) -> list[str]:
+        """Tickets of the repo whose merged work is in the live sha: mark each checkout `deployed=<sha>` once."""
+        keys = []
+        for co in workspace.checkouts(self.cfg):
+            st = self.state(co)
+            if co.repo_name != repo.name or st.get("pr_state") != "MERGED" or st.get("deployed"):
+                continue
+            if not git_ok(co.path, "cat-file", "-e", f"{live}^{{commit}}"):
+                git_ok(co.path, "fetch", "-q", "origin", repo.prod_ref, timeout=180)
+            tips = [t for t in (st.get("merge_sha"), git(co.path, "rev-parse", "HEAD")) if t]
+            if any(git_ok(co.path, "merge-base", "--is-ancestor", t, live) for t in tips):
+                if not self.dry_run:
+                    self.set_state(co, deployed=live)
+                keys.append(co.key)
+        return keys
 
     # ---------- resume (opt-in): the phase runner on approved, idle, pre-PR tickets
 

@@ -65,6 +65,13 @@ class Repo:
     copy_files: tuple[str, ...] = ()
     reviewer: str = ""
     rules: tuple[str, ...] = ("CLAUDE.md",)
+    deployed: str = ""            # prints the commit sha running in prod; exit != 0 = prod unreachable; "" = no prod check
+    deploy_ref: str = ""          # branch whose head should end up in prod; "" = default_branch
+    deploy_minutes: int = 30      # how long prod may lag a new deploy_ref head before it is a problem
+
+    @property
+    def prod_ref(self) -> str:
+        return self.deploy_ref or self.default_branch
 
     def shell(self, command: str) -> str:
         """Command with the repo's prelude, for bash -c."""

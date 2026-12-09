@@ -1,15 +1,16 @@
+import dataclasses
 import json
 import os
 import time
 import unittest
 from unittest import mock
 
-from factory import board, inbox, repo_skills, workspace
+from factory import board, deploy, inbox, repo_skills, workspace
 from factory.babysitter import daemon, worker
 from factory.config import ConfigError, parse
 from factory.host.base import Pipeline, Thread, ThreadComment
 from factory.tracker.base import Status
-from factory.util import read_json
+from factory.util import json_update, read_json
 
 from helpers import FakeHost, FakeTracker, clone_ticket, commit, make_root, pr, sh
 
@@ -161,6 +162,122 @@ class BabysitterTest(unittest.TestCase):
         b.start(co, "comments", {}, {"comments_handled": "{}"})
         self.assertTrue(any(i.level == inbox.IMPORTANT for i in inbox.open_items(self.cfg, "GH-1")))
         self.assertEqual(read_json(workspace.state_file(self.cfg, "GH-1", "api"), {})["comments_handled"], "{}")
+
+
+def with_prod_check(cfg, command: str, **extra):
+    """The config with `deployed` (and other keys) set on its first repo."""
+    first = dataclasses.replace(cfg.repos[0], deployed=command, **extra)
+    return dataclasses.replace(cfg, repos=(first, *cfg.repos[1:]))
+
+
+def settle(cfg) -> list:
+    """Open inbox items, then mark them done, so a repeat shows up as a new item."""
+    items = inbox.open_items(cfg)
+    for i in items:
+        inbox.done(cfg, i.id)
+    return items
+
+
+class DeployTest(unittest.TestCase):
+    """A merged ticket on main; prod is a file the `deployed` command prints."""
+
+    def setUp(self):
+        cfg, self.root = make_root(("api",))
+        self.prod = self.root / "prod-sha"
+        self.cfg = with_prod_check(cfg, f"cat {self.prod}")
+        self.repo = self.cfg.repo("api")
+        self.host = FakeHost()
+        self.b = Spy(self.cfg, self.host, FakeTracker())
+        self.path = clone_ticket(self.cfg, "GH-1", "api", "gh-1-feature")
+        self.old = sh("git", "rev-parse", "HEAD", cwd=self.path)
+        commit(self.path, "app.txt", "one\nTWO\nthree\n")
+        sh("git", "push", "-q", "-u", "origin", "gh-1-feature", cwd=self.path)
+        main = clone_ticket(self.cfg, "GH-99", "api")
+        sh("git", "merge", "-q", "--no-ff", "-m", "merge", "origin/gh-1-feature", cwd=main)
+        sh("git", "push", "-q", "origin", "main", cwd=main)
+        self.head = sh("git", "rev-parse", "HEAD", cwd=main)
+        with json_update(workspace.state_file(self.cfg, "GH-1", "api")) as st:
+            st.update(pr=7, pr_state="MERGED")
+        self.prod.write_text(self.old + "\n")
+
+    def test_pending_then_live_reports_once_with_the_ticket_and_marks_it(self):
+        self.b.check_deploy(self.repo)
+        self.assertEqual(settle(self.cfg), [])
+        self.prod.write_text(self.head[:12] + "\n")
+        self.b.check_deploy(self.repo)
+        items = settle(self.cfg)
+        self.assertEqual([(i.level, i.text) for i in items], [(inbox.INFO, f"api {self.head[:8]} is live on prod (GH-1)")])
+        self.assertEqual(read_json(workspace.state_file(self.cfg, "GH-1", "api"), {})["deployed"], self.head)
+        self.b.check_deploy(self.repo)
+        self.assertEqual(settle(self.cfg), [])
+
+    def test_failed_pipeline_on_the_head_raises_one_important_item(self):
+        self.host.ci = Pipeline("run-9", "9", "COMPLETED", "FAILED", self.head, "https://ci/9")
+        self.b.check_deploy(self.repo)
+        items = settle(self.cfg)
+        self.assertEqual([(i.level, i.text) for i in items],
+                         [(inbox.IMPORTANT, f"api {self.head[:8]} build/deploy failed: https://ci/9")])
+        self.b.check_deploy(self.repo)
+        self.assertEqual(settle(self.cfg), [])
+
+    def test_prod_lagging_past_deploy_minutes_raises_one_important_item(self):
+        self.b.check_deploy(self.repo)
+        state = self.cfg.state_dir / "deploy-api.json"
+        st = read_json(state, {})
+        st["seen_at"] -= 31 * 60
+        state.write_text(json.dumps(st))
+        self.host.ci = Pipeline("run-9", "9", "RUNNING", "", self.head, "https://ci/9")
+        self.b.check_deploy(self.repo)
+        self.assertEqual(settle(self.cfg), [], "a running pipeline excuses the lag")
+        self.host.ci = Pipeline("run-9", "9", "COMPLETED", "SUCCESSFUL", self.head, "https://ci/9")
+        self.b.check_deploy(self.repo)
+        items = settle(self.cfg)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].level, inbox.IMPORTANT)
+        self.assertIn(f"prod runs {self.old[:8]}, expected {self.head[:8]} since", items[0].text)
+        self.b.check_deploy(self.repo)
+        self.assertEqual(settle(self.cfg), [])
+
+    def test_failing_check_raises_once_per_streak(self):
+        self.b.cfg = with_prod_check(self.cfg, "echo prod is down >&2; exit 3")
+        repo = self.b.cfg.repo("api")
+        self.b.check_deploy(repo)
+        items = settle(self.cfg)
+        self.assertEqual([i.level for i in items], [inbox.IMPORTANT])
+        self.assertIn("exit 3: prod is down", items[0].text)
+        self.b.check_deploy(repo)
+        self.assertEqual(settle(self.cfg), [])
+        self.b.check_deploy(self.repo)                     # works again: the streak ends
+        self.assertEqual(settle(self.cfg), [])
+        self.b.check_deploy(repo)
+        self.assertEqual(len(settle(self.cfg)), 1)
+
+    def test_dry_run_writes_nothing(self):
+        self.prod.write_text(self.head + "\n")
+        Spy(self.cfg, self.host, FakeTracker(), dry_run=True).check_deploy(self.repo)
+        self.assertEqual(inbox.open_items(self.cfg), [])
+        self.assertFalse((self.cfg.state_dir / "deploy-api.json").exists())
+        self.assertNotIn("deployed", read_json(workspace.state_file(self.cfg, "GH-1", "api"), {}))
+
+    def test_repo_without_deployed_runs_no_check(self):
+        b = Spy(dataclasses.replace(self.cfg, repos=(dataclasses.replace(self.repo, deployed=""),)),
+                self.host, FakeTracker())
+        b.tick()
+        self.assertFalse((self.cfg.state_dir / "deploy-api.json").exists())
+        self.assertFalse(any("prod" in i.text for i in inbox.open_items(self.cfg)))
+
+    def test_deploy_ref_is_the_branch_watched(self):
+        repo = dataclasses.replace(self.repo, deploy_ref="release")
+        self.assertEqual(deploy.head(repo), "")
+        sh("git", "push", "-q", "origin", f"{self.old}:refs/heads/release", cwd=self.path)
+        self.assertEqual(deploy.head(repo), self.old)
+
+    def test_sha_match_and_output_contract(self):
+        self.assertTrue(deploy.matches("abcdef1", "abcdef1234"))
+        self.assertTrue(deploy.matches("ABCDEF1234", "abcdef1"))
+        self.assertFalse(deploy.matches("abcdef", "abcdef1234"))
+        self.assertEqual(deploy.prod_sha(dataclasses.replace(self.repo, deployed="echo v1.2")),
+                         (False, "printed 'v1.2', not a commit sha"))
 
 
 class WorkerTest(unittest.TestCase):
