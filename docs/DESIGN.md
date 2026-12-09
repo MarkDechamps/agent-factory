@@ -99,7 +99,7 @@ stale inbox items). The babysitter runs it once a day and files the rest as info
 A Claude Code mod beside the chat, fed by `factory board --json` (no LLM). Layout:
 
 ```
-⏳ ▾ 6037 Ready for review…group-proforma        ← who must act: 👉 you · 🔄 working (session/worker/CI) · ⏳ others · ✔ approved
+⏳ ▾ 6037 Ready for review…group-proforma        ← who must act: ❓ open question · 👉 you · 🔄 working (session/worker/CI) · ⏳ others · ✔ approved
       ✓ 1 Setup                                      steps: ✓ done · ▶ current · · open · ! needs action · - skipped
       ✓ 4 Implement
         ✓ 4.1 proforma lets group row through (548be…)   sub-steps from progress.md, with commit sha
@@ -110,10 +110,10 @@ A Claude Code mod beside the chat, fed by `factory board --json` (no LLM). Layou
       5 uncommitted                                  alerts in red: dirty tree, open questions, inbox items
       ⚑ answer grilling question
   ▸ Unassigned (2)                                   folded groups: tickets assigned to others / nobody
-updated 10:46 · /tickets · 👉 you · 🔄 working · ⏳ others · ✔ approved
+updated 10:46 · /tickets · ❓ question · 👉 you · 🔄 working · ⏳ others · ✔ approved
 ```
 
-Ordering: 👉 first, then 🔄, ⏳, ✔. One click on a ticket copies its resume command.
+Ordering: ❓ first, then 👉, 🔄, ⏳, ✔. One click on a ticket copies its resume command.
 
 ## Cost rules
 

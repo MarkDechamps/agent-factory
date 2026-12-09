@@ -18,10 +18,10 @@ from . import inbox, workspace
 from .config import Config, load
 from .util import current_branch, git, git_common_dir, git_ok, is_locked, read_json
 
-YOU, WORKING, OTHERS, APPROVED, IDLE = "you", "working", "others", "approved", "idle"
-ICON = {YOU: "👉", WORKING: "🔄", OTHERS: "⏳", APPROVED: "✔", IDLE: "·"}
+QUESTION, YOU, WORKING, OTHERS, APPROVED, IDLE = "question", "you", "working", "others", "approved", "idle"
+ICON = {QUESTION: "❓", YOU: "👉", WORKING: "🔄", OTHERS: "⏳", APPROVED: "✔", IDLE: "·"}
 MARK = {"done": "✓", "current": "▶", "open": "·", "action": "!", "skipped": "-"}
-ORDER = [YOU, WORKING, OTHERS, APPROVED, IDLE]
+ORDER = [QUESTION, YOU, WORKING, OTHERS, APPROVED, IDLE]
 STEP_RX = re.compile(r"^\s*-\s*\[(?P<x>[ xX])\]\s*step\s+(?P<n>[\w.]+)\s+(?P<text>.*)$", re.IGNORECASE)
 
 
@@ -134,7 +134,9 @@ def card(cfg: Config, key: str) -> Card:
     working = (is_locked(notes / ".worker")
                or ((notes / ".active").exists() and time.time() - (notes / ".active").stat().st_mtime < 180)
                or "RUNNING" in ci.upper() or "PENDING" in ci.upper())
-    if working:
+    if any(i.level == inbox.IMPORTANT and i.action.startswith("answer") for i in items):   # a worker asked
+        who = QUESTION
+    elif working:
         who = WORKING
     elif any(i.level == inbox.IMPORTANT for i in items) or dirty or (current and current.num in ("3", "8", "9", "12")):
         who = YOU
@@ -181,7 +183,7 @@ def render(cfg: Config, cs: list[Card]) -> str:
         lines += [f"    {a}" for a in c.alerts]
     lines += [f"  ▸ {g.capitalize()} ({n})" for g, n in folded.items()]
     lines.append(f"updated {time.strftime('%H:%M')} · {cfg.tickets_dir.name} · "
-                 + " · ".join(f"{ICON[w]} {w}" for w in (YOU, WORKING, OTHERS, APPROVED)))
+                 + " · ".join(f"{ICON[w]} {w}" for w in (QUESTION, YOU, WORKING, OTHERS, APPROVED)))
     return "\n".join(lines)
 
 

@@ -13,7 +13,7 @@ const board = atom({ plugin: 'ticket-board', key: 'board' } as const,
 const folded = atom({ plugin: 'ticket-board', key: 'folded' } as const, [] as string[], { shape: 'folded-1' })
 
 const WHO: Record<string, [string, string]> = {
-  you: ['👉', 'yellow'], working: ['🔄', 'cyan'], others: ['⏳', 'gray'], approved: ['✔', 'green'], idle: ['·', 'gray'],
+  question: ['❓', 'red'], you: ['👉', 'yellow'], working: ['🔄', 'cyan'], others: ['⏳', 'gray'], approved: ['✔', 'green'], idle: ['·', 'gray'],
 }
 const MARK: Record<string, [string, string]> = {
   done: ['✓', 'green'], current: ['▶', 'cyan'], open: ['·', 'gray'], action: ['!', 'red'], skipped: ['-', 'gray'],
