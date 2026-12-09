@@ -20,9 +20,9 @@ PLAN = "# Plan\n1. do it\n\n## Acceptance\n- given a thing, when done, then app.
 class Fakes:
     """Stands in for the headless runs (worker.invoke) and the gate scripts (Runner.script)."""
 
-    def __init__(self, test, steps=1, review_codes=(0,), edit_locked=False, questions=()):
+    def __init__(self, test, steps=1, review_codes=(0,), edit_locked=False, questions=(), notes=()):
         self.test, self.steps, self.review_codes = test, steps, list(review_codes)
-        self.edit_locked, self.questions = edit_locked, list(questions)
+        self.edit_locked, self.questions, self.notes = edit_locked, list(questions), list(notes)
         self.jobs: list[str] = []
         self.args: list[dict] = []
 
@@ -35,6 +35,9 @@ class Fakes:
             commit(co.path, test.name, "scenario\n", "test: acceptance")
             out["files"] = [str(test)]
         elif job == "implement":
+            if self.notes:      # filed by worker.invoke, like a real run
+                out["notes"] = [self.notes.pop(0)]
+                inbox.add(cfg, co.key, inbox.INFO, worker.fyi_text(out["notes"][0]))
             if self.questions:
                 out["questions"] = [self.questions.pop(0)]
                 return out
@@ -136,6 +139,17 @@ class RunnerTest(unittest.TestCase):
     def test_a_question_stops_the_run(self):
         self.assertEqual(self.run_with(Fakes(self, questions=["Which rounding?"])), runner.STOPPED)
         self.assertNotIn("- [x] implemented", (self.notes / "progress.md").read_text())
+
+    def test_an_fyi_note_does_not_stop_the_run(self):
+        fyi = "Removed the H2-only guard in FooTest (H2 cannot run it); suite green. Revisit if prod needs it."
+        self.assertEqual(self.run_with(Fakes(self, notes=[fyi])), runner.READY)
+        infos = [i.text for i in inbox.open_items(self.cfg, "GH-9") if i.level == inbox.INFO]
+        self.assertTrue(any(fyi in t for t in infos), infos)
+        self.assertIn("FYI note(s) in the inbox; the run goes on", (self.notes / "run.log").read_text())
+
+    def test_a_blocking_question_next_to_a_note_stops_the_run(self):
+        fakes = Fakes(self, notes=["Took option A."], questions=["Charge VAT on the deposit?"])
+        self.assertEqual(self.run_with(fakes), runner.STOPPED)
 
     def test_failed_run_is_retried_once_then_stops(self):
         calls = []

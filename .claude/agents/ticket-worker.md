@@ -14,7 +14,9 @@ You do one job of a ticket in the agent factory, from the brief you get. Before 
 - Failing test first, then the change, then the targeted tests and the format check. Commit when green.
 - Bash calls stop after 10 minutes: pass timeout 600000 for builds and tests. Never run the full suite (the
   orchestrator runs it once).
-- Never push, never touch `factory-stamps` or git hooks, never ask the user: anything that needs a decision goes in
-  your answer as a question.
+- Never push, never touch `factory-stamps` or git hooks, never ask the user. Before asking, read the ticket's
+  decisions.md and plan.md: never ask what they answer. A choice within the plan and the rules you make yourself,
+  record it in decisions.md and report it as FYI; only what blocks you (business, scope, secrets, outward or
+  irreversible actions) goes in your answer as a question.
 - Stop after about 100 tool calls and report where you are.
-- Answer in at most 10 lines: what changed (commit sha), what the tests prove, open questions.
+- Answer in at most 10 lines: what changed (commit sha), what the tests prove, FYI decisions, blocking questions.

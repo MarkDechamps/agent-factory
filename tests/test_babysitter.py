@@ -386,6 +386,23 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual([i.text for i in inbox.open_items(cfg, "GH-3")], ["Which rounding?"])
         self.assertIn("fixed it [pushed abc123] ($0.42)", (workspace.notes(cfg, "GH-3") / "worker.log").read_text())
 
+    def test_fyi_notes_go_to_the_inbox_as_info_questions_as_important(self):
+        cfg, _ = make_root()
+        path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")
+        co = workspace.from_path(cfg, path)
+        out = {"total_cost_usd": 0.1, "structured_output": {
+            "summary": "fixed", "pushed": "", "questions": ["Which rounding?"],
+            "notes": ["Removed the H2-only guard; recorded in decisions.md."]}}
+        with mock.patch.object(worker, "run_claude", lambda cmd, cwd, env, stdout, stderr, timeout:
+                               stdout.write(json.dumps(out)) and 0):
+            so = worker.invoke(cfg, co, "fix-suite", {})
+        self.assertEqual(so["notes"], out["structured_output"]["notes"])
+        got = {(i.level, i.text) for i in inbox.open_items(cfg, "GH-3")}
+        self.assertEqual(got, {(inbox.IMPORTANT, "Which rounding?"),
+                               (inbox.INFO, worker.fyi_text("Removed the H2-only guard; recorded in decisions.md."))})
+        self.assertIn("notes", worker.schema("fix-suite")["required"])
+        self.assertIn("notes", worker.BRIEF_SCHEMA["properties"])
+
     def test_failure_counts_and_marks_nothing(self):
         cfg, _ = make_root()
         path = clone_ticket(cfg, "GH-3", "api", "gh-3-x")

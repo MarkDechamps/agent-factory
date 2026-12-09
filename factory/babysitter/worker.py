@@ -3,7 +3,8 @@
 python3 -m factory.babysitter.worker <job> <repo path> [--arg NAME=VALUE ...] [--mark FIELD=VALUE ...] [--dry-run]
 
 Holds notes/<KEY>/.worker.lock for the whole run, so the daemon never starts a second worker on the ticket.
-On success: the --mark fields go into the repo's state file (the event counts as handled), questions go to the inbox.
+On success: the --mark fields go into the repo's state file (the event counts as handled), questions go to the inbox
+(important: they block), notes go there as info (FYI: a decision the worker took that the owner may revisit).
 On failure: state.failures[<job>] += 1; the daemon retries once, then raises an important inbox item.
 Exit: 0 done, 3 worker failed, 4 another worker holds the ticket.
 """
@@ -35,9 +36,15 @@ SCHEMA = {
         "summary": {"type": "string", "description": "what you did, 1-3 lines"},
         "pushed": {"type": "string", "description": "short sha pushed, or empty"},
         "questions": {"type": "array", "items": {"type": "string"},
-                      "description": "what the owner must decide; each self-contained"},
+                      "description": "only what blocks you: you cannot go on without the owner (business or scope "
+                                     "the plan and decisions.md leave open, a secret, an outward or irreversible "
+                                     "action); each self-contained. A question stops the run"},
+        "notes": {"type": "array", "items": {"type": "string"},
+                  "description": "FYI: decisions you took yourself within the plan and the rules (recorded in "
+                                 "decisions.md) that the owner may want to revisit; each self-contained. The run goes "
+                                 "on"},
     },
-    "required": ["summary", "pushed", "questions"],
+    "required": ["summary", "pushed", "questions", "notes"],
 }
 EXTRA_FIELDS = {
     "implement": {"remaining": {"type": "integer", "description": "plan steps still unticked after this run"}},
@@ -157,9 +164,15 @@ def invoke(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str],
     return _finish(cfg, co.key, co.repo_name, job, model_for(cfg, job), out_file, rc, started)
 
 
+def fyi_text(note: str) -> str:
+    """The inbox text of a worker's FYI note."""
+    return f"FYI, decided by a worker: {note}"
+
+
 def _finish(cfg: Config, key: str, where: str, job: str, model: str, out_file: Path, rc: int,
             started: float, job_name: str = "", repo: str = "") -> dict | None:
-    """After a headless run: record its cost, log it, file its questions. The structured output plus 'usd', or None.
+    """After a headless run: record its cost, log it, file its questions (important) and notes (info). The structured
+    output plus 'usd', or None.
     With `job_name` it was a job worker: cost kind "job" with that name and `repo` (the checkout's, or "")."""
     result = _parse(out_file) or {}
     usd = result.get("total_cost_usd", 0.0)
@@ -178,6 +191,9 @@ def _finish(cfg: Config, key: str, where: str, job: str, model: str, out_file: P
         f"answer in a session: notes/{key}/jobs/{job_name}.md"          # factory work is no ticket
     for q in so.get("questions", []):
         inbox.add(cfg, key, inbox.IMPORTANT, q, action=action)
+    review = f"review later: /ticket {key}" if key != workspace.FACTORY_KEY else action.replace("answer", "review")
+    for n in so.get("notes", []):
+        inbox.add(cfg, key, inbox.INFO, fyi_text(n), action=review)
     return {**so, "usd": usd}
 
 
