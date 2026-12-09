@@ -9,6 +9,7 @@ export type Card = {
   ci: string
   alerts: string[]
   resume: string
+  pause: string // running | requested (paused, a phase still runs) | paused
 }
 export type Board = { updated: number; cards: Card[]; error: string }
 

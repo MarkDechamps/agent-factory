@@ -13,7 +13,15 @@ const board = atom({ plugin: 'ticket-board', key: 'board' } as const,
 const folded = atom({ plugin: 'ticket-board', key: 'folded' } as const, [] as string[], { shape: 'folded-1' })
 
 const WHO: Record<string, [string, string]> = {
-  question: ['❓', 'red'], you: ['👉', 'yellow'], working: ['🔄', 'cyan'], others: ['⏳', 'gray'], approved: ['✔', 'green'], idle: ['·', 'gray'],
+  question: ['❓', 'red'], you: ['👉', 'yellow'], working: ['🔄', 'cyan'], others: ['⏳', 'gray'], approved: ['✔', 'green'],
+  paused: ['⏸', 'magenta'], idle: ['·', 'gray'],
+}
+// The pause button per ticket: its label and color by Card.pause, and the `factory ticket` command a press runs.
+// running → pause after this phase; requested (a phase still runs) or paused → resume.
+type PauseButton = [string, string, 'pause' | 'resume']
+const NOT_PAUSED: PauseButton = ['⏸ pause', 'gray', 'pause']
+const PAUSE: Record<string, PauseButton> = {
+  running: NOT_PAUSED, requested: ['⏸ pausing…', 'yellow', 'resume'], paused: ['▶ resume', 'magenta', 'resume'],
 }
 const MARK: Record<string, [string, string]> = {
   done: ['✓', 'green'], current: ['▶', 'cyan'], open: ['·', 'gray'], action: ['!', 'red'], skipped: ['-', 'gray'],
@@ -36,6 +44,17 @@ async function refresh($: EngineInterface): Promise<void> {
     next = { updated: Date.now() / 1000, cards: [], error: String(err) }
   }
   await update($, board, () => next)
+}
+
+// `factory ticket pause|resume <KEY>`, then a fresh board so the button shows the new state at once.
+async function togglePause($: EngineInterface, c: Card): Promise<void> {
+  if (!factoryBin) return
+  const [, , command] = PAUSE[c.pause] ?? NOT_PAUSED
+  const r = await $.process.run([factoryBin, 'ticket', command, c.key], { timeoutMs: 20_000 }).catch(err => ({
+    exitCode: 1, stdout: '', stderr: String(err),
+  }))
+  if (r.exitCode !== 0) $.ui.toast(`${c.key}: ${command} failed: ${r.stderr.trim().split('\n').pop() ?? ''}`)
+  await refresh($)
 }
 
 export const register: Register = on => {
@@ -80,14 +99,21 @@ export const register: Register = on => {
     const cardView = (c: Card) => {
       const [icon, color] = WHO[c.who] ?? IDLE
       const open = !isFolded(c.key, false)
+      const [pauseLabel, pauseColor] = PAUSE[c.pause] ?? NOT_PAUSED
       return (
         <Box key={c.key} flexDirection="column" marginBottom={1}>
-          <Button key={`card:${c.key}`} plain onPress={toggle(c.key)}>
-            <Text wrap="truncate-end">
-              {icon} {open ? '▾' : '▸'} <Text color={color} bold>{c.key}</Text> {c.status}
-              <Text dimColor>…{c.title}</Text>
-            </Text>
-          </Button>
+          <Box flexDirection="row">
+            <Button key={`pause:${c.key}`} plain label={`${pauseLabel} ${c.key}`} onPress={() => togglePause($, c)}>
+              <Text color={pauseColor}>{pauseLabel}</Text>
+            </Button>
+            <Text> </Text>
+            <Button key={`card:${c.key}`} plain onPress={toggle(c.key)}>
+              <Text wrap="truncate-end">
+                {icon} {open ? '▾' : '▸'} <Text color={color} bold>{c.key}</Text> {c.status}
+                <Text dimColor>…{c.title}</Text>
+              </Text>
+            </Button>
+          </Box>
           {open && c.steps.flatMap(s => [stepRow(s, 4), ...s.sub.map(x => stepRow(x, 6))])}
           {open && c.ci !== '' && <Text color={/FAIL|ERROR/i.test(c.ci) ? 'red' : 'green'}>    ci {c.ci}</Text>}
           {c.alerts.map(a => <Text key={a} color="red" wrap="truncate-end">    {a}</Text>)}
@@ -121,7 +147,7 @@ export const register: Register = on => {
           )
         })}
         <Text dimColor wrap="truncate-end">
-          updated {time} · 👉 you · 🔄 working · ⏳ others · ✔ approved
+          updated {time} · 👉 you · 🔄 working · ⏳ others · ✔ approved · ⏸ paused
         </Text>
       </Box>
     )
