@@ -94,12 +94,13 @@ def card(cfg: Config, key: str) -> Card:
     approved = bool(prs) and all(s.get("approved") for s in prs if s.get("pr_state") == "OPEN")
 
     impl = _impl_steps(progress)
+    implemented = bool(impl) and all(s.mark == "done" for s in impl) or (not impl and commits)
     checks = [
         ("1", "Setup", bool(cos)),
         ("2", "Read ticket", (notes / "ticket.md").exists()),
         ("3", "Grill + plan (approved)", _ticked(progress, "plan approved")),
-        ("4", "Implement", bool(impl) and all(s.mark == "done" for s in impl) or (not impl and commits)),
-        ("5", "Commit", commits and not dirty),
+        ("4", "Implement", implemented),
+        ("5", "Commit", implemented and commits and not dirty),      # step commits mid-implementation don't count
         ("6", "Gate CLEAN", bool(on_branch) and all(_stamped(c.path, "review") for c in on_branch)),
         ("7", "Full suite (HEAD)", bool(on_branch) and all(_stamped(c.path, "suite") for c in on_branch)),
         ("8", "Skill retro", _ticked(progress, "retro")),
@@ -113,6 +114,12 @@ def card(cfg: Config, key: str) -> Card:
     if prs:                                               # a PR proves the pre-PR steps; open ones were skipped
         for s in steps[:9]:
             if s.mark == "open":
+                s.mark = "skipped"
+    else:   # the arrow marks where the ticket is: a bookkeeping step a later step outran was skipped; gate and suite
+            # stay open, they are bound to HEAD and a commit after them means they must run again
+        last_done = max((i for i, s in enumerate(steps) if s.mark == "done"), default=-1)
+        for s in steps[:last_done]:
+            if s.mark == "open" and s.num not in ("6", "7"):
                 s.mark = "skipped"
     current = next((s for s in steps if s.mark == "open"), None)
     if current:
