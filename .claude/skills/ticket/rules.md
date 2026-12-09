@@ -22,6 +22,8 @@ headless workers. The repo's own CLAUDE.md and skills come on top; where they ar
   integration-test saver that leaves it empty (grep them first; don't let the suite find them).
 - UI: list the states (open/closed, first/second open, save/cancel/error, before/after load) and test the sequences
   across them ("do X, then open again"), not only the default state.
+- UI: an image next to text in a flex row gets `self-start` (flex items stretch, and `object-cover` then crops).
+  An agreed "picture shown whole" = a fixed `aspect-*` + `self-start`.
 
 ## Scope
 
