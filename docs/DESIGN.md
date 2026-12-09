@@ -56,6 +56,7 @@ Each tick, per ticket repo, for free (git + REST):
 | conflicts with default branch | worker `conflicts`: merge, resolve both intents, test, gate, suite, push | `babysitter.model` |
 | behind default branch (daily) | script merges and pushes when clean; conflict → `conflicts` job | none |
 | PR merged | worker `merged`: draft the tracker comment (criteria → tests) | `babysitter.cheap_model` |
+| new `deploy_ref` head, per repo with `deployed` (not per ticket) | prod check: live → info item and `deployed` on the merged tickets; failed pipeline, lag past `deploy_minutes` or a failing check → important item, once | none |
 | ticket done/dropped in tracker | stop watching | none |
 | approved, idle pre-PR ticket (opt-in `resume`) | the phase runner | `babysitter.model` |
 
@@ -63,6 +64,32 @@ A ticket is skipped while an interactive session works on it (`notes/<KEY>/.acti
 within `babysitter.idle_minutes`), while its worker runs (`notes/<KEY>/.worker.lock` held), or with uncommitted or
 unpushed work. An event is marked handled only when the worker succeeded; a failed worker is retried once, then goes
 to the inbox as `important`. Each job has `--max-budget-usd`; a daily budget pauses all jobs and raises one item.
+
+## Prod check
+
+For projects where a merge deploys to prod. Per `[[repos]]`: `deployed` is a shell command (prelude and env of the
+repo, 30 s timeout) that prints the commit sha prod runs; the first word counts, 7+ hex chars; exit ≠ 0 means prod is
+unreachable or unhealthy. `deploy_ref` is the branch that deploys (default: `default_branch`), `deploy_minutes`
+(30) how long prod may lag a new head. Empty `deployed` = off; the board then has no "Live on prod" step.
+
+Each tick the babysitter reads the `deploy_ref` head (`git ls-remote`), the host's pipeline for it and the command's
+output; state in `.factory/deploy-<repo>.json` (sha, first seen, status, what was reported). Every message goes out
+once per head; a failing command once per failure streak. Live → the merged checkouts whose merge commit (or branch
+head) is in the live sha get `deployed=<sha>` in their state, which ticks the board step.
+
+Finding the command: setup reads the repo's CI config (`.github/workflows`, `bitbucket-pipelines.yml`,
+`.gitlab-ci.yml`, `Jenkinsfile`). No deploy job → OK, check off. A deploy job → WARN; Claude proposes a command from
+what the job deploys to, runs it once, checks the output against the `deploy_ref` head, and only then writes it.
+Typical commands:
+
+| Prod | `deployed` |
+|---|---|
+| HTTP endpoint with build info | `curl -fsS https://app.example.com/actuator/info \| jq -r .git.commit.id` |
+| Kubernetes | `kubectl get deploy app -o jsonpath='{.spec.template.spec.containers[0].image}' \| sed 's/.*://'` |
+| Docker on a server | `ssh deploy-host docker inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' app` |
+| Platform CLI | the platform's "current release" command, piped to the sha |
+
+Tokens the command needs live in files the owner makes (`$(cat ~/.app.token)`), never in factory.toml.
 
 ## Phase runner
 

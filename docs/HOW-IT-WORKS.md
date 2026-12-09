@@ -93,6 +93,9 @@ only when something happened:
   a model, when there are no conflicts.
 - A merged PR starts a `merged` worker on Haiku that drafts the tracker comment: each acceptance criterion and the tests
   that prove it, in the layout of `project/merged-comment-example.md`.
+- For a repo with a prod check (`deployed` in factory.toml), each new head of the deploy branch is followed into prod.
+  When prod runs it, an info item names the tickets that went live. A failed build, prod still on the old commit
+  after `deploy_minutes`, or the check itself failing raises an important item, once.
 - A ticket that is done or dropped in the tracker is no longer watched.
 
 The babysitter leaves a ticket alone while you work on it in a session (a hook touches `notes/<KEY>/.active` on every
