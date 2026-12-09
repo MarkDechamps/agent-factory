@@ -5,7 +5,8 @@ factory ticket new <repo> <KEY> [slug]            → clone on the default branc
 factory ticket branches <repo> <KEY>              → update the default branch, list remote branches that name the key
 factory ticket switch <repo> <KEY> <branch>       → switch to an existing remote branch (never creates one)
 factory ticket skills <repo> <KEY>                → the checkout's skills and agents: name, path, description (no bodies)
-factory ticket close <KEY>                        → delete the checkout dir (notes stay); refuses with unpushed or dirty work
+factory ticket close <KEY>                        → delete the checkout dir; refuses with unpushed or dirty work. Archives
+                                                    the notes when the ticket's work is over (factory/archive.py)
 factory ticket run <KEY> [--detach]               → after the plan is approved: run the rest unattended to ready-to-push
 """
 from __future__ import annotations
@@ -15,9 +16,9 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import repo_skills, workspace
+from . import archive, repo_skills, workspace
 from .config import Config, expand, load
-from .util import current_branch, git, git_ok, is_dirty, run
+from .util import current_branch, git, git_ok, run
 
 EXISTS, NOT_ON_REMOTE, UNSAFE = 2, 3, 4
 
@@ -49,6 +50,7 @@ def new(cfg: Config, repo_name: str, key: str, slug: str = "") -> Path:
             print(f"warning: {src_path} not found; copy it into {target} by hand", file=sys.stderr)
     from .gate.prepush import install_hook
     install_hook(target, repo.default_branch)
+    archive.restore(cfg, key)          # a new checkout means the ticket is active again
     workspace.notes(cfg, key)
     return target
 
@@ -85,21 +87,22 @@ def switch(cfg: Config, repo_name: str, key: str, branch: str) -> Path:
     return path
 
 
-def close(cfg: Config, key: str) -> Path:
+def close(cfg: Config, key: str) -> tuple[Path, str]:
+    """Delete the checkout dir; then archive the notes when the ticket's work is over. The closing session's own
+    `.active` does not block that. Returns the dir and why it was archived ("" when it was not)."""
     tdir = workspace.ticket_dir(cfg, key)
     if not tdir:
         raise FileNotFoundError(f"no checkout dir for {key}")
     for co in workspace.checkouts(cfg, key):
-        if is_dirty(co.path):
-            raise PermissionError(f"{co.path} has uncommitted changes")
-        branch = current_branch(co.path)
-        if branch != cfg.repo(co.repo_name).default_branch:
-            upstream = f"origin/{branch}"
-            if not git_ok(co.path, "rev-parse", "-q", "--verify", upstream) or \
-                    git(co.path, "rev-list", "--count", f"{upstream}..HEAD") != "0":
-                raise PermissionError(f"{co.path}: branch {branch} has commits that are not on origin")
+        why = workspace.unsaved_work(cfg, co)
+        if why:
+            raise PermissionError(why)
     shutil.rmtree(tdir)
-    return tdir
+    (workspace.notes_path(cfg, key) / ".active").unlink(missing_ok=True)
+    why = archive.ready(cfg, key)
+    if why:
+        archive.archive(cfg, key)
+    return tdir, why
 
 
 def main(argv: list[str]) -> int:
@@ -125,7 +128,8 @@ def main(argv: list[str]) -> int:
             path = _target(cfg, rest[0], rest[1].upper())
             print(f"skills:\n{repo_skills.index(path) or '(none)'}\nagents:\n{repo_skills.agents(path) or '(none)'}")
         elif cmd == "close" and len(rest) == 1:
-            print(f"deleted {close(cfg, rest[0].upper())} (notes kept)")
+            tdir, archived = close(cfg, rest[0].upper())
+            print(f"deleted {tdir}; " + (f"notes archived ({archived})" if archived else "notes kept"))
         else:
             print(__doc__.split("\n\n", 1)[1], file=sys.stderr)
             return 1

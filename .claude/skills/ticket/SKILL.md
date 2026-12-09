@@ -25,7 +25,8 @@ Each phase ends with a stop: update `notes/<KEY>/progress.md`, then end the turn
 ## Steps
 
 1. **Key.** No key or URL in the argument or message → ask for it, stop. Else `bin/factory ticket key '<argument>'`.
-   Exit 1 → show the error, ask. `notes/<KEY>/progress.md` exists → this is a resume: read progress.md, then
+   Exit 1 → show the error, ask. Then `bin/factory notes restore <KEY>` (brings an archived ticket's notes back from
+   `notes/archived/`; a no-op otherwise). `notes/<KEY>/progress.md` exists → this is a resume: read progress.md, then
    ticket.md, decisions.md, plan.md, and continue at its `Next:` line. Skip the rest of this list up to that step.
 2. **Which ticket.** `bin/factory tracker show <KEY>`. Not a subtask but it has children (`bin/factory tracker children
    <KEY>`) → ask with AskUserQuestion: one of the children (max 3 as options, else list them and ask for the key) or
@@ -106,5 +107,6 @@ side pane, important items first. Answer them with the user, record the answer i
 `bin/factory inbox done <id>`.
 
 Merged and the tracker comment posted (`bin/factory tracker post-comment <KEY> notes/<KEY>/merged-comment.md`, only
-after the user's yes) → ask whether to close it here: `bin/factory ticket close <KEY>` (refuses unpushed work).
-Never delete without a yes.
+after the user's yes) → ask whether to close it here: `bin/factory ticket close <KEY>` (refuses unpushed work; archives
+the notes to `notes/archived/<KEY>` when the work is over). Never delete without a yes. The babysitter archives a
+finished ticket by itself too; `/ticket <KEY>` restores it.

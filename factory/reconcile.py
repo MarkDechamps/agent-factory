@@ -66,7 +66,7 @@ def _checkout_findings(cfg: Config, co: workspace.Checkout) -> list[Finding]:
     last = int(git(co.path, "log", "-1", "--format=%ct") or 0)
     if is_dirty(co.path) and time.time() - last > STALE_DIRTY_DAYS * 86400:
         out.append(Finding(co.key, f"{where}: uncommitted changes and no commit for {STALE_DIRTY_DAYS}+ days"))
-    if branch == repo.default_branch and (cfg.notes_dir / co.key / "progress.md").exists():
+    if branch == repo.default_branch and (workspace.notes_path(cfg, co.key) / "progress.md").exists():
         out.append(Finding(co.key, f"{where}: work has progress notes but the clone is still on {branch}"))
     for spec in repo.copy_files:
         name = spec.partition(":")[2] or spec.rsplit("/", 1)[-1]
@@ -83,7 +83,7 @@ def _orphans(cfg: Config) -> list[Finding]:
             if d.is_dir() and d not in known:
                 out.append(Finding("", f"{d} holds no ticket clone (empty, or a name the tracker key pattern does not match)"))
     for key in sorted({i.key for i in inbox.open_items(cfg) if i.key}):
-        if not workspace.ticket_dir(cfg, key) and not (cfg.notes_dir / key).exists():
+        if not workspace.ticket_dir(cfg, key) and not workspace.notes_path(cfg, key).exists():   # archived counts
             out.append(Finding(key, f"{key}: inbox items for a ticket with neither checkout nor notes", fixable=True))
     return out
 

@@ -258,7 +258,7 @@ def task_prompt(cfg: Config, s: Subject, work: Path, plan: Plan) -> str:
               f"Earlier items: {work}/earlier.txt.")
     if plan.mode == "delta":
         prompt += f" Delta since the last reviewed commit (review this): {work}/delta.diff."
-    notes = cfg.notes_dir / s.key
+    notes = workspace.notes_path(cfg, s.key)
     ticket = _read(notes / "ticket.md") or "(no ticket notes found: do the functional check without a spec and say so)"
     prompt += f"\n\n## Ticket {s.key}\n{ticket}"
     decisions = _read(notes / "decisions.md")

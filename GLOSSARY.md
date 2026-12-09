@@ -39,6 +39,11 @@ _Avoid_: worktree, workspace, clone
 The ticket's working memory outside the repo: what was asked, the plan, the decisions, progress and run logs.
 _Avoid_: docs, log
 
+**Archived ticket**:
+A ticket whose work is over (merged, commented and live, or done/dropped with no checkout left): its notes moved whole
+to `notes/archived/<KEY>/`, off the board; restoring brings them back.
+_Avoid_: deleted, closed (closing removes the checkout)
+
 **Plan**:
 The owner-approved list of steps for a ticket; nothing is implemented before the approval.
 _Avoid_: design, spec

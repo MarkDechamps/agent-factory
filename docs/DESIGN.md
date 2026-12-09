@@ -30,6 +30,7 @@ notes/<KEY>/                     ticket.md decisions.md plan.md progress.md
 notes/<KEY>/review/<repo>/       round-N.json, replies.json, pr-threads.json, posted.json
 notes/<KEY>/state/<repo>.json    babysitter state per repo (flock + atomic write)
 notes/<KEY>/worker.log           one line per babysitter job (summary, cost)
+notes/archived/<KEY>/            an archived ticket: the whole notes dir, moved once the work is over (`factory notes restore`)
 ```
 
 Everything per repo is keyed by repo name: a ticket that touches two repos never mixes their PRs, findings or notes.
@@ -58,6 +59,7 @@ Each tick, per ticket repo, for free (git + REST):
 | PR merged | worker `merged`: draft the tracker comment (criteria → tests) | `babysitter.cheap_model` |
 | new `deploy_ref` head, per repo with `deployed` (not per ticket) | prod check: live → info item and `deployed` on the merged tickets; failed pipeline, lag past `deploy_minutes` or a failing check → important item, once | none |
 | ticket done/dropped in tracker | stop watching | none |
+| work over: merged + comment posted (+ live with `deployed`), or done/dropped with no checkout | archive: `notes/<KEY>` → `notes/archived/<KEY>`; never with unsaved work, a held lock, a fresh `.active` or open inbox items | none |
 | approved, idle pre-PR ticket (opt-in `resume`) | the phase runner | `babysitter.model` |
 
 A ticket is skipped while an interactive session works on it (`notes/<KEY>/.active` touched by a PostToolUse hook

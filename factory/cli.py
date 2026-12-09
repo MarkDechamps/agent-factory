@@ -2,6 +2,7 @@
 
   factory ticket key|new|branches|switch|close ...     ticket checkouts (see factory/ticket.py)
   factory ticket run <KEY> [--detach]                  approved plan → unattended to ready-to-push (factory/runner.py)
+  factory notes archive|restore <KEY>                  archive a finished ticket's notes / bring them back
   factory tracker show <KEY>                           ticket as text (title, status, body, comments)
   factory tracker children <KEY>                       subtasks / sub-issues
   factory tracker post-comment <KEY> <file.md>         post as the owner (only after their yes)
@@ -177,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
             return m(rest)
         if group == "tracker":
             return _tracker(rest)
+        if group == "notes":
+            from .archive import main as m
+            return m(rest)
         if group == "gate":
             return _gate(rest)
         if group == "ci":

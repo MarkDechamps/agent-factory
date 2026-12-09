@@ -1,4 +1,5 @@
-"""Where tickets live: tickets/<KEY>-<slug>/<repo> checkouts and notes/<KEY>/. No network."""
+"""Where tickets live: tickets/<KEY>-<slug>/<repo> checkouts, notes/<KEY>/ (active) and notes/archived/<KEY>/
+(archived: the work is over; see factory/archive.py). No network."""
 from __future__ import annotations
 
 import re
@@ -6,6 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
+from .util import current_branch, git, git_ok, is_dirty
+
+ARCHIVED = "archived"     # notes/archived/<KEY>/
+FACTORY_KEY = "factory"   # notes/factory/: factory work that is no ticket (jobs); never archived, never on the board
 
 
 def key_regex(cfg: Config) -> re.Pattern:
@@ -58,10 +63,38 @@ def ticket_keys(cfg: Config) -> list[str]:
     return sorted({c.key for c in checkouts(cfg)})
 
 
+def archived_dir(cfg: Config) -> Path:
+    return cfg.notes_dir / ARCHIVED
+
+
+def is_archived(cfg: Config, key: str) -> bool:
+    return not (cfg.notes_dir / key).is_dir() and (archived_dir(cfg) / key).is_dir()
+
+
+def notes_path(cfg: Config, key: str) -> Path:
+    """Where the notes of a key are, without creating anything: notes/<KEY>, else notes/archived/<KEY> when archived."""
+    return archived_dir(cfg) / key if is_archived(cfg, key) else cfg.notes_dir / key
+
+
 def notes(cfg: Config, key: str) -> Path:
-    p = cfg.notes_dir / key
+    """The notes dir of a key, created when the key has none. An archived ticket's notes stay where they are (no
+    second notes/<KEY> next to the archive); `factory notes restore` brings them back."""
+    p = notes_path(cfg, key)
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def unsaved_work(cfg: Config, co: Checkout) -> str:
+    """Why the checkout holds work that exists nowhere else (dirty tree, commits not on origin); "" when none."""
+    if is_dirty(co.path):
+        return f"{co.path} has uncommitted changes"
+    branch = current_branch(co.path)
+    if branch != cfg.repo(co.repo_name).default_branch:
+        upstream = f"origin/{branch}"
+        if not git_ok(co.path, "rev-parse", "-q", "--verify", upstream) or \
+                git(co.path, "rev-list", "--count", f"{upstream}..HEAD") != "0":
+            return f"{co.path}: branch {branch} has commits that are not on origin"
+    return ""
 
 
 def review_dir(cfg: Config, key: str, repo_name: str) -> Path:

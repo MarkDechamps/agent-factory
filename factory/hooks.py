@@ -68,7 +68,7 @@ def activity(data: dict) -> int:
     calls.record(cfg, data, keys)
     now = time.time()
     for key in keys:
-        active = cfg.notes_dir / key / ".active"
+        active = workspace.notes_path(cfg, key) / ".active"
         if active.exists() and now - active.stat().st_mtime < 60:
             continue
         active.parent.mkdir(parents=True, exist_ok=True)

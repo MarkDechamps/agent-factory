@@ -71,7 +71,7 @@ def _impl_steps(progress: str) -> list[Step]:
 
 
 def card(cfg: Config, key: str) -> Card:
-    notes = cfg.notes_dir / key
+    notes = workspace.notes_path(cfg, key)
     progress = (notes / "progress.md").read_text() if (notes / "progress.md").exists() else ""
     ticket = read_json(workspace.ticket_state_file(cfg, key), {})
     cos = workspace.checkouts(cfg, key)
@@ -167,7 +167,7 @@ def _card_or_placeholder(cfg: Config, key: str) -> Card:
 
 
 def cards(cfg: Config) -> list[Card]:
-    keys = set(workspace.ticket_keys(cfg))
+    keys = {k for k in workspace.ticket_keys(cfg) if not workspace.is_archived(cfg, k)}   # archived: work over
     out = [_card_or_placeholder(cfg, k) for k in sorted(keys)]
     return sorted(out, key=lambda c: (c.group != "mine", ORDER.index(c.who), c.key))
 

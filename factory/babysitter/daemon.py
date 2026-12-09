@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from .. import costs, deploy, gitops, inbox, workspace
+from .. import archive, costs, deploy, gitops, inbox, workspace
 from ..config import Config, Repo, load
 from ..host import CodeHost, PullRequest, Thread, make as make_host
 from ..tracker import Tracker, make as make_tracker
@@ -71,7 +71,23 @@ class Babysitter:
                 self.check_deploy(repo)
             except (ApiError, OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
                 self.say(f"{repo.name}: prod check: {type(e).__name__}: {str(e)[:300]}")
+        self.archive_finished()
         return open_prs
+
+    def archive_finished(self) -> None:
+        """Move the notes of every ticket whose work is over to notes/archived/ (factory/archive.py)."""
+        for key in archive.keys(self.cfg):
+            why = archive.ready(self.cfg, key)
+            if not why:
+                continue
+            if self.dry_run:
+                self.say(f"{key}: would archive its notes ({why})")
+                continue
+            try:
+                archive.archive(self.cfg, key)
+                self.say(f"{key}: notes archived ({why})")
+            except OSError as e:
+                self.say(f"{key}: archiving failed: {e}")
 
     def daily_reconcile(self) -> None:
         """Once a day: repair what is safe (hooks, stale inbox items), file the rest as info items."""
@@ -93,7 +109,7 @@ class Babysitter:
         stamp = self.cfg.state_dir / "tracker-sync"
         if not force and stamp.exists() and time.time() - stamp.stat().st_mtime < TRACKER_SYNC_SECONDS:
             return
-        keys = workspace.ticket_keys(self.cfg)
+        keys = archive.keys(self.cfg)     # tickets with notes but no checkout too: (b) of the archive needs their status
         if not keys:
             return
         try:
@@ -115,7 +131,7 @@ class Babysitter:
     def watch(self, co: workspace.Checkout) -> bool:
         """Watch one ticket repo; True when it has an open PR."""
         category = self.ticket(co.key).get("category", "")
-        if category == "dropped":
+        if category == "dropped" or workspace.is_archived(self.cfg, co.key):
             return False
         repo = self.cfg.repo(co.repo_name)
         branch = current_branch(co.path)
