@@ -4,7 +4,8 @@ session; its result comes back through the inbox.
 factory job run <KEY> <name> [--cleanup '<cmd>'] -- <command...>
     run the command detached (cwd = current dir, env without the Claude session markers); output in
     notes/<KEY>/jobs/<name>.log, exit code in <name>.exit; --cleanup runs afterwards whatever the exit;
-    then an inbox item: info "job <name> passed" or important "job <name> failed (exit N): <last log line>"
+    then an inbox item: info "job <name> passed" or important "job <name> failed (exit N): <last log line>"; a
+    failing cleanup fails the job
 factory job worker <KEY> <name> <brief-file> [--agent ticket-worker|ticket-chore] [--model sonnet|haiku|opus] [--cwd DIR]
     one headless worker run of the brief (role and model from .claude/agents/<agent>.md, --model overrides; cost
     recorded, questions to the inbox); its final report goes to notes/<KEY>/jobs/<name>.md and an inbox item
@@ -15,7 +16,9 @@ factory job list [<KEY>]
 KEY `factory` is factory work that is no ticket (notes/factory/jobs/; never archived, not on the board).
 A job holds notes/<KEY>/jobs/<name>.lock from the moment it is started (the starter takes it and hands it to the
 detached child), so a second job of the same name is refused at once and the board shows the ticket as working, the babysitter leaves the
-ticket alone and counts job workers against babysitter.max_workers, and the ticket is not archived.
+ticket alone and counts job workers against babysitter.max_workers, and the ticket is not archived. Every job ends
+with .exit and an inbox item, even when the job machinery itself fails; a job that died without one (killed, a
+reboot) is found by the babysitter, which writes .exit "died" and files one important item.
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import IO
 
@@ -108,43 +112,61 @@ def _last_line(log: Path) -> str:
 
 def execute(cfg: Config, key: str, name: str, claim: IO | None = None) -> int:
     """Run the job described by its meta file, holding its lock (the claim handed over by the starter, else taken
-    here); write .exit, then raise the inbox item. The lock is released at the end."""
+    here); write .exit, then raise the inbox item. Total: whatever goes wrong, .exit is written and an inbox item
+    filed. The lock is released at the end."""
     d = jobs_dir(cfg, key)
     claim = claim or hold_lock(d / name)
     if claim is None:
         return BUSY
+    rc = FAILED
     try:
-        meta = read_json(_meta_file(d, name), {})
-        rc = execute_worker(cfg, key, name, meta) if meta.get("kind") == WORKER else execute_run(cfg, key, name, meta)
-        (d / f"{name}.exit").write_text(f"{rc}\n")
+        try:
+            meta = read_json(_meta_file(d, name), {})
+            rc = execute_worker(cfg, key, name, meta) if meta.get("kind") == WORKER else \
+                execute_run(cfg, key, name, meta)
+        except Exception as e:                       # a bug or a vanished dir: still a result, never silence
+            rc = FAILED
+            with (d / f"{name}.log").open("a") as out:
+                traceback.print_exc(file=out)
+            inbox.add(cfg, key, inbox.IMPORTANT, f"job {name} failed: {type(e).__name__}: {str(e)[:200]}",
+                      action=_action(key, name))
         return rc
     finally:
+        (d / f"{name}.exit").write_text(f"{rc}\n")
         claim.close()
 
 
+def _run(command: list[str], cwd: str, out) -> int:
+    try:
+        return subprocess.run(command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                              stderr=subprocess.STDOUT).returncode
+    except OSError as e:
+        out.write(f"job: {e}\n")
+        return 127
+
+
 def execute_run(cfg: Config, key: str, name: str, meta: dict) -> int:
+    """The command, then the cleanup whatever its exit; a failing cleanup fails the job too."""
     d = jobs_dir(cfg, key)
     log = d / f"{name}.log"
     cwd = meta.get("cwd") or str(Path.cwd())
     with log.open("a") as out:
-        try:
-            rc = subprocess.run(meta["command"], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=subprocess.STDOUT).returncode
-        except OSError as e:
-            out.write(f"job: {e}\n")
-            rc = 127
-    last = _last_line(log)
+        rc = _run(meta["command"], cwd, out)
+    last, cleanup_rc = _last_line(log), 0
     if meta.get("cleanup"):
         with log.open("a") as out:
             out.write(f"--- cleanup: {meta['cleanup']}\n")
             out.flush()
-            subprocess.run(["bash", "-c", meta["cleanup"]], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
-                           stderr=subprocess.STDOUT)
-    if rc == 0:
-        inbox.add(cfg, key, inbox.INFO, f"job {name} passed", action=_action(key, name))
+            cleanup_rc = _run(["bash", "-c", meta["cleanup"]], cwd, out)
+    if rc:
+        also = f"; cleanup failed too (exit {cleanup_rc})" if cleanup_rc else ""
+        inbox.add(cfg, key, inbox.IMPORTANT, f"job {name} failed (exit {rc}): {last}{also}", action=_action(key, name))
+    elif cleanup_rc:
+        inbox.add(cfg, key, inbox.IMPORTANT, f"job {name} failed: cleanup failed (exit {cleanup_rc}): "
+                                             f"{_last_line(log)}", action=_action(key, name))
     else:
-        inbox.add(cfg, key, inbox.IMPORTANT, f"job {name} failed (exit {rc}): {last}", action=_action(key, name))
-    return rc
+        inbox.add(cfg, key, inbox.INFO, f"job {name} passed", action=_action(key, name))
+    return rc or cleanup_rc
 
 
 def execute_worker(cfg: Config, key: str, name: str, meta: dict) -> int:
@@ -166,6 +188,23 @@ def execute_worker(cfg: Config, key: str, name: str, meta: dict) -> int:
     else:
         inbox.add(cfg, key, inbox.INFO, f"job {name} done: {summary}. Report: {where}.md", action=_action(key, name))
     return 0
+
+
+def sweep_dead(cfg: Config) -> list[str]:
+    """Jobs that died without a result (killed, a reboot): a meta, no .exit, the lock not held. Each gets `.exit`
+    "died" (so it is reported once) and one important inbox item. The babysitter runs this every tick."""
+    found = []
+    for d in sorted(cfg.notes_dir.glob("*/jobs")) if cfg.notes_dir.is_dir() else []:
+        key = d.parent.name
+        for meta_file in sorted(d.glob(f"*{workspace.JOB_META}")):
+            name = workspace.job_name(meta_file)
+            if (d / f"{name}.exit").exists() or is_locked(d / name):
+                continue
+            (d / f"{name}.exit").write_text("died\n")
+            inbox.add(cfg, key, inbox.IMPORTANT, f"job {name} died without a result (killed, or a reboot?): "
+                                                 f"{_last_line(d / f'{name}.log')}", action=_action(key, name))
+            found.append(f"{key}/{name}")
+    return found
 
 
 # ---------- list

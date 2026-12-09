@@ -71,6 +71,9 @@ class Babysitter:
                 self.check_deploy(repo)
             except (ApiError, OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
                 self.say(f"{repo.name}: prod check: {type(e).__name__}: {str(e)[:300]}")
+        if not self.dry_run:
+            for job in jobs.sweep_dead(self.cfg):
+                self.say(f"{job}: job died without a result")
         self.archive_finished()
         return open_prs
 

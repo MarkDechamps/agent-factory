@@ -46,6 +46,43 @@ class JobRunTest(unittest.TestCase):
         self.run_job("echo the real error; exit 1", cleanup="echo cleanup chatter")
         self.assertIn("job tests failed (exit 1): the real error", texts(self.cfg, "GH-1")[0][1])
 
+    def test_a_gone_cwd_still_writes_exit_and_files_the_failure(self):
+        claim = jobs.prepare(self.cfg, "GH-1", "x", {"kind": jobs.RUN, "command": ["true"], "cleanup": "true",
+                                                     "cwd": str(self.root / "gone")})
+        self.assertNotEqual(jobs.execute(self.cfg, "GH-1", "x", claim), 0)
+        self.assertNotEqual((self.cfg.notes_dir / "GH-1" / "jobs" / "x.exit").read_text().strip(), "0")
+        self.assertEqual([lvl for lvl, _ in texts(self.cfg, "GH-1")], [inbox.IMPORTANT])
+
+    def test_a_failing_cleanup_fails_the_job(self):
+        self.assertEqual(self.run_job("echo fine", cleanup="echo cannot stop it; exit 4"), 4)
+        self.assertEqual(texts(self.cfg, "GH-1"),
+                         [(inbox.IMPORTANT, "job tests failed: cleanup failed (exit 4): cannot stop it")])
+
+    def test_a_crash_in_the_job_machinery_is_still_reported(self):
+        with mock.patch.object(jobs, "execute_run", side_effect=RuntimeError("bug")):
+            self.assertEqual(self.run_job("true"), jobs.FAILED)
+        self.assertEqual((self.cfg.notes_dir / "GH-1" / "jobs" / "tests.exit").read_text().strip(), str(jobs.FAILED))
+        self.assertEqual(texts(self.cfg, "GH-1"), [(inbox.IMPORTANT, "job tests failed: RuntimeError: bug")])
+
+    def test_the_babysitter_reports_a_job_that_died_once(self):
+        jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]}).close()   # killed: no .exit
+        b = daemon.Babysitter(self.cfg, FakeHost(), FakeTracker())
+        b.tick()
+        b.tick()
+        items = inbox.open_items(self.cfg, "GH-1")
+        self.assertEqual([(i.level, i.text) for i in items],
+                         [(inbox.IMPORTANT, "job t died without a result (killed, or a reboot?): (no output)")])
+        inbox.done(self.cfg, items[0].id)
+        b.tick()
+        self.assertEqual(inbox.open_items(self.cfg, "GH-1"), [])
+        self.assertTrue(any("t " in x and "died" in x for x in jobs.listing(self.cfg, "GH-1")))
+
+    def test_a_running_job_is_not_reported_dead(self):
+        claim = jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]})
+        daemon.Babysitter(self.cfg, FakeHost(), FakeTracker()).tick()
+        claim.close()
+        self.assertEqual(inbox.open_items(self.cfg, "GH-1"), [])
+
     def test_a_missing_program_fails_with_127(self):
         claim = jobs.prepare(self.cfg, "GH-1", "x", {"kind": jobs.RUN, "command": ["/no/such/program"],
                                                      "cwd": str(self.root)})
