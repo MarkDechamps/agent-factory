@@ -163,6 +163,7 @@ class ArchiveRaceTest(unittest.TestCase):
         self.assertFalse((self.cfg.notes_dir / "archived" / "GH-1").exists())
         self.assertEqual((self.cfg.notes_dir / "GH-1" / "plan.md").read_text(), "plan")
         self.assertTrue((self.cfg.notes_dir / "GH-1" / "jobs" / "late.job.json").exists())
+        started["claim"].close()
 
     def split(self, *names):
         archive.archive(self.cfg, "GH-1")

@@ -1,5 +1,6 @@
 """Jobs: detached commands and worker runs whose results come back through the inbox."""
 import json
+import subprocess
 import unittest
 from unittest import mock
 
@@ -21,9 +22,9 @@ class JobRunTest(unittest.TestCase):
 
     def run_job(self, script, key="GH-1", cleanup=None):
         cleanup = cleanup if cleanup is not None else f"echo cleanup >> {self.marker}"
-        jobs.prepare(self.cfg, key, "tests", {"kind": jobs.RUN, "command": ["bash", "-c", script],
-                                             "cleanup": cleanup, "cwd": str(self.root)})
-        return jobs.execute(self.cfg, key, "tests")
+        claim = jobs.prepare(self.cfg, key, "tests", {"kind": jobs.RUN, "command": ["bash", "-c", script],
+                                                     "cleanup": cleanup, "cwd": str(self.root)})
+        return jobs.execute(self.cfg, key, "tests", claim)
 
     def test_pass_writes_log_and_exit_runs_cleanup_and_files_info(self):
         self.assertEqual(self.run_job("echo hello; pwd"), 0)
@@ -46,8 +47,9 @@ class JobRunTest(unittest.TestCase):
         self.assertIn("job tests failed (exit 1): the real error", texts(self.cfg, "GH-1")[0][1])
 
     def test_a_missing_program_fails_with_127(self):
-        jobs.prepare(self.cfg, "GH-1", "x", {"kind": jobs.RUN, "command": ["/no/such/program"], "cwd": str(self.root)})
-        self.assertEqual(jobs.execute(self.cfg, "GH-1", "x"), 127)
+        claim = jobs.prepare(self.cfg, "GH-1", "x", {"kind": jobs.RUN, "command": ["/no/such/program"],
+                                                     "cwd": str(self.root)})
+        self.assertEqual(jobs.execute(self.cfg, "GH-1", "x", claim), 127)
 
     def test_factory_key_is_no_ticket(self):
         self.assertEqual(self.run_job("true", key=workspace.FACTORY_KEY), 0)
@@ -64,17 +66,42 @@ class JobRunTest(unittest.TestCase):
     def test_bad_name_and_running_job_are_refused(self):
         with self.assertRaises(ValueError):
             jobs.prepare(self.cfg, "GH-1", "../x", {"kind": jobs.RUN, "command": ["true"]})
-        jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]})
+        jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]}).close()
         with locked(self.cfg.notes_dir / "GH-1" / "jobs" / "t"):
             with self.assertRaises(FileExistsError):
                 jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]})
             self.assertEqual(jobs.execute(self.cfg, "GH-1", "t"), jobs.BUSY)
 
+    def test_a_starting_job_is_claimed_at_once(self):
+        claim = jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]})
+        with self.assertRaises(FileExistsError):                  # a second `job run` with the same name
+            jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]})
+        self.assertEqual(workspace.running_jobs(self.cfg, "GH-1"), ["t"])
+        self.assertIn("job t runs", archive.blockers(self.cfg, "GH-1"))
+        claim.close()
+        self.assertEqual(workspace.running_jobs(self.cfg, "GH-1"), [])
+
+    def test_the_claim_is_handed_to_the_detached_child(self):
+        claim = jobs.prepare(self.cfg, "GH-1", "t", {"kind": jobs.RUN, "command": ["true"]})
+        children, real_popen = [], subprocess.Popen
+
+        def stand_in(args, **kw):                         # a child that only holds what it was handed
+            self.assertIn(str(claim.fileno()), args)
+            children.append(real_popen(["sleep", "0.5"], **kw))
+            return children[-1]
+
+        with mock.patch.object(jobs.subprocess, "Popen", stand_in):
+            jobs.detach(self.cfg, "GH-1", "t", claim)
+        self.assertTrue(claim.closed)
+        self.assertEqual(workspace.running_jobs(self.cfg, "GH-1"), ["t"])     # the child holds the lock now
+        children[0].wait()
+        self.assertEqual(workspace.running_jobs(self.cfg, "GH-1"), [])
+
     def test_list_shows_running_and_finished(self):
         self.run_job("true")
-        jobs.prepare(self.cfg, "GH-1", "long", {"kind": jobs.RUN, "command": ["sleep", "9"]})
-        with locked(self.cfg.notes_dir / "GH-1" / "jobs" / "long"):
-            lines = jobs.listing(self.cfg, "GH-1")
+        claim = jobs.prepare(self.cfg, "GH-1", "long", {"kind": jobs.RUN, "command": ["sleep", "9"]})
+        lines = jobs.listing(self.cfg, "GH-1")
+        claim.close()
         self.assertTrue(any("long" in x and "running" in x for x in lines), lines)
         self.assertTrue(any("tests" in x and "exit 0" in x for x in lines), lines)
 
@@ -96,8 +123,8 @@ class JobWorkerTest(unittest.TestCase):
 
     def start(self, output, rc=0, agent="ticket-worker"):
         model = worker.agent(agent)[0]
-        jobs.prepare(self.cfg, "GH-3", "step1", {"kind": jobs.WORKER, "brief": str(self.brief), "agent": agent,
-                                                 "model": model, "cwd": str(self.path)})
+        claim = jobs.prepare(self.cfg, "GH-3", "step1", {"kind": jobs.WORKER, "brief": str(self.brief),
+                                                         "agent": agent, "model": model, "cwd": str(self.path)})
 
         def fake_run(cmd, cwd, env, stdout, stderr, timeout):
             self.seen.update(cmd=cmd, env=env)
@@ -106,7 +133,7 @@ class JobWorkerTest(unittest.TestCase):
             return rc
 
         with mock.patch.object(worker, "run_claude", fake_run):
-            return jobs.execute(self.cfg, "GH-3", "step1")
+            return jobs.execute(self.cfg, "GH-3", "step1", claim)
 
     def test_report_file_info_item_and_cost(self):
         out = {"total_cost_usd": 0.3, "num_turns": 4, "structured_output": {
@@ -154,7 +181,7 @@ class JobLockTest(unittest.TestCase):
         self.cfg, _ = make_root(max_workers=1)
         clone_ticket(self.cfg, "GH-5", "api", "gh-5-x")
         jobs.prepare(self.cfg, "GH-5", "w", {"kind": jobs.WORKER, "brief": "b", "agent": "ticket-worker",
-                                             "model": "sonnet"})
+                                             "model": "sonnet"}).close()
         self.lock = self.cfg.notes_dir / "GH-5" / "jobs" / "w"
 
     def test_running_job_shows_working_and_counts_against_the_worker_cap(self):

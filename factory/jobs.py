@@ -13,7 +13,8 @@ factory job list [<KEY>]
     running and finished jobs with exit and age
 
 KEY `factory` is factory work that is no ticket (notes/factory/jobs/; never archived, not on the board).
-A running job holds notes/<KEY>/jobs/<name>.lock: the board shows the ticket as working, the babysitter leaves the
+A job holds notes/<KEY>/jobs/<name>.lock from the moment it is started (the starter takes it and hands it to the
+detached child), so a second job of the same name is refused at once and the board shows the ticket as working, the babysitter leaves the
 ticket alone and counts job workers against babysitter.max_workers, and the ticket is not archived.
 """
 from __future__ import annotations
@@ -25,15 +26,15 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import IO
 
 from . import archive, inbox, workspace
 from .config import Config, load
-from .util import env_without_claude, is_locked, locked, read_json, write_json
+from .util import env_without_claude, hold_lock, is_locked, read_json, write_json
 
 NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 RUN, WORKER = "run", "worker"
 FAILED, BUSY, USAGE = 3, 4, 2
-STARTING_SECONDS = 15
 
 
 def jobs_dir(cfg: Config, key: str) -> Path:
@@ -58,9 +59,10 @@ def running_workers(cfg: Config) -> int:
 
 # ---------- starting (the orchestrator's side: returns at once)
 
-def prepare(cfg: Config, key: str, name: str, meta: dict) -> Path:
-    """Check the name, bring an archived ticket back (a job is work on it), clear the last run's results, write the
-    job's meta. Returns the jobs dir."""
+def prepare(cfg: Config, key: str, name: str, meta: dict) -> IO:
+    """Check the name, bring an archived ticket back (a job is work on it), claim the job (take its lock), clear the
+    last run's results, write the job's meta. Returns the claim: the open lock file, held until it is closed (in
+    every process it was handed to). FileExistsError when a job of that name holds its lock."""
     if not NAME_RX.fullmatch(name):
         raise ValueError(f"job name '{name}': letters, digits, '.', '_' and '-' only")
     with workspace.ticket_lock(cfg, key):     # no archiving between bringing the ticket back and claiming the job
@@ -68,21 +70,27 @@ def prepare(cfg: Config, key: str, name: str, meta: dict) -> Path:
             archive.restore(cfg, key)
         d = jobs_dir(cfg, key)
         d.mkdir(parents=True, exist_ok=True)
-        if is_locked(d / name):
+        claim = hold_lock(d / name)
+        if claim is None:
             raise FileExistsError(f"job {name} of {key} is still running (factory job list {key})")
         for suffix in (".exit", ".md", ".log"):
             (d / f"{name}{suffix}").unlink(missing_ok=True)
         write_json(_meta_file(d, name), {**meta, "name": name, "key": key, "started": time.time()})
-    return d
+    return claim
 
 
-def detach(cfg: Config, key: str, name: str) -> None:
-    """Start `python -m factory.jobs _exec <KEY> <name>` in its own session (like runner.detach): it survives the
-    orchestrator. The job's own cwd comes from its meta."""
-    with (jobs_dir(cfg, key) / f"{name}.log").open("a") as log:
-        subprocess.Popen([sys.executable, "-m", "factory.jobs", "_exec", key, name], cwd=cfg.root,
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                         env=env_without_claude())
+def detach(cfg: Config, key: str, name: str, claim: IO) -> None:
+    """Start `python -m factory.jobs _exec <KEY> <name> <fd>` in its own session (like runner.detach): it survives
+    the orchestrator. The claim's file descriptor goes to the child, which holds the job's lock from then on; ours is
+    closed. The job's own cwd comes from its meta."""
+    fd = claim.fileno()
+    try:
+        with (jobs_dir(cfg, key) / f"{name}.log").open("a") as log:
+            subprocess.Popen([sys.executable, "-m", "factory.jobs", "_exec", key, name, str(fd)], cwd=cfg.root,
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                             env=env_without_claude(), pass_fds=(fd,))
+    finally:
+        claim.close()
 
 
 # ---------- running (the detached side)
@@ -98,16 +106,20 @@ def _last_line(log: Path) -> str:
     return lines[-1][:200] if lines else "(no output)"
 
 
-def execute(cfg: Config, key: str, name: str) -> int:
-    """Run the job described by its meta file, holding its lock; write .exit, then raise the inbox item."""
+def execute(cfg: Config, key: str, name: str, claim: IO | None = None) -> int:
+    """Run the job described by its meta file, holding its lock (the claim handed over by the starter, else taken
+    here); write .exit, then raise the inbox item. The lock is released at the end."""
     d = jobs_dir(cfg, key)
-    meta = read_json(_meta_file(d, name), {})
-    with locked(d / name, blocking=False) as got:
-        if not got:
-            return BUSY
+    claim = claim or hold_lock(d / name)
+    if claim is None:
+        return BUSY
+    try:
+        meta = read_json(_meta_file(d, name), {})
         rc = execute_worker(cfg, key, name, meta) if meta.get("kind") == WORKER else execute_run(cfg, key, name, meta)
         (d / f"{name}.exit").write_text(f"{rc}\n")
         return rc
+    finally:
+        claim.close()
 
 
 def execute_run(cfg: Config, key: str, name: str, meta: dict) -> int:
@@ -177,8 +189,6 @@ def listing(cfg: Config, key: str | None = None) -> list[str]:
                 status, age = "running", now - meta.get("started", now)
             elif exit_file.exists():
                 status, age = f"exit {exit_file.read_text().strip()}", now - exit_file.stat().st_mtime
-            elif now - meta.get("started", 0) < STARTING_SECONDS:
-                status, age = "starting", now - meta.get("started", now)
             else:
                 status, age = "died", now - meta.get("started", now)
             what = meta.get("brief", "") if meta.get("kind") == WORKER else " ".join(meta.get("command", []))
@@ -202,8 +212,8 @@ def _opt(args: list[str], flag: str, default: str = "") -> str:
 
 def main(argv: list[str]) -> int:
     cmd, rest = (argv[0], list(argv[1:])) if argv else ("", [])
-    if cmd == "_exec" and len(rest) == 2:
-        return execute(load(), rest[0], rest[1])
+    if cmd == "_exec" and len(rest) == 3:
+        return execute(load(), rest[0], rest[1], os.fdopen(int(rest[2]), "a"))
     try:
         if cmd == "run" and "--" in rest:
             head, command = rest[:rest.index("--")], rest[rest.index("--") + 1:]
@@ -211,8 +221,8 @@ def main(argv: list[str]) -> int:
             if len(head) != 2 or not command:
                 raise ValueError("usage: factory job run <KEY> <name> [--cleanup '<cmd>'] -- <command...>")
             cfg, key, name = load(), workspace.normalize_key(head[0]), head[1]
-            prepare(cfg, key, name, {"kind": RUN, "command": command, "cleanup": cleanup, "cwd": os.getcwd()})
-            detach(cfg, key, name)
+            claim = prepare(cfg, key, name, {"kind": RUN, "command": command, "cleanup": cleanup, "cwd": os.getcwd()})
+            detach(cfg, key, name, claim)
             print(f"job {name} started: log notes/{key}/jobs/{name}.log, exit code in {name}.exit; "
                   f"the inbox says when it ends")
             return 0
@@ -231,9 +241,9 @@ def main(argv: list[str]) -> int:
                 raise ValueError(f"no brief file {brief}")
             cfg, key, name = load(), workspace.normalize_key(rest[0]), rest[1]
             model = model_opt or worker.agent(agent_name)[0]
-            prepare(cfg, key, name, {"kind": WORKER, "brief": str(brief), "agent": agent_name, "model": model,
-                                     "cwd": str(cwd)})
-            detach(cfg, key, name)
+            claim = prepare(cfg, key, name, {"kind": WORKER, "brief": str(brief), "agent": agent_name,
+                                             "model": model, "cwd": str(cwd)})
+            detach(cfg, key, name, claim)
             print(f"job {name} started ({agent_name}, {model}): report notes/{key}/jobs/{name}.md; "
                   f"the inbox says when it ends")
             return 0

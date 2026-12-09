@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import IO, Any, Iterator
 
 from .config import expand
 
@@ -245,6 +245,20 @@ def locked(path: Path, blocking: bool = True) -> Iterator[bool]:
             yield True
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def hold_lock(path: Path) -> IO | None:
+    """Take the flock on <path>.lock and keep it: the open file, None when someone else holds it. The lock lasts
+    while any process holds that open file (it may be handed to a child with pass_fds); close it to release."""
+    lock = path.with_name(path.name + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    f = lock.open("a")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        f.close()
+        return None
+    return f
 
 
 def is_locked(path: Path) -> bool:
