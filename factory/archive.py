@@ -7,7 +7,7 @@ factory notes restore <KEY>    move an archived ticket back to notes/<KEY> (a no
 The work is over when (a) every PR is merged, the tracker comment is posted (`merged_posted`) and, per repo with
 `deployed`, the merge is live on prod; or (b) the tracker says done/dropped and no checkout is left. The babysitter
 archives such a ticket each tick and `factory ticket close` right after deleting the checkout, but never while a
-checkout has a dirty tree or unpushed commits, a worker or runner lock is held, `.active` is fresh, or inbox
+checkout has a dirty tree or unpushed commits, a worker, runner or job lock is held, `.active` is fresh, or inbox
 items for the ticket are open.
 """
 from __future__ import annotations
@@ -52,6 +52,8 @@ def blockers(cfg: Config, key: str, by_hand: bool = False) -> list[str]:
     out = [why for co in workspace.checkouts(cfg, key) if (why := workspace.unsaved_work(cfg, co))]
     if is_locked(notes / ".worker"):
         out.append("a worker or the phase runner holds the ticket")
+    from . import jobs
+    out += [f"job {name} runs" for name in jobs.running(cfg, key)]
     if by_hand:
         return out
     active = notes / ".active"

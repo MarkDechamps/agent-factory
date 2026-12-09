@@ -14,7 +14,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import inbox, workspace
+from . import inbox, jobs, workspace
 from .config import Config, load
 from .util import current_branch, git, git_common_dir, git_ok, is_locked, read_json
 
@@ -136,7 +136,7 @@ def card(cfg: Config, key: str) -> Card:
         alerts.append("⚑ approve or change the plan")
     ci = next((s.get("ci", "") for s in states if s.get("ci")), "")
 
-    working = (is_locked(notes / ".worker")
+    working = (is_locked(notes / ".worker") or jobs.running(cfg, key)
                or ((notes / ".active").exists() and time.time() - (notes / ".active").stat().st_mtime < 180)
                or "RUNNING" in ci.upper() or "PENDING" in ci.upper())
     if any(i.level == inbox.IMPORTANT and i.action.startswith("answer") for i in items):   # a worker asked

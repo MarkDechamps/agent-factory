@@ -20,6 +20,7 @@ are theirs), **low cost** (scripts first, the cheapest model that can do the job
 | Board | JSON snapshot per ticket for the side pane | `factory/board.py` |
 | Ticket skill | interactive flow: ticket → checkout → plan → implement → gate → push → hand over | `.claude/skills/ticket/` |
 | Phase runner | approved plan → ready-to-push, unattended, one fresh headless run per phase | `factory/runner.py` |
+| Jobs | the orchestrator's long work, detached; results through the inbox | `factory/jobs.py` |
 | Project pack | per-project lessons, generated tools, reviewer rules, QA notes | `project/` |
 
 ## Ticket layout
@@ -30,6 +31,7 @@ notes/<KEY>/                     ticket.md decisions.md plan.md progress.md
 notes/<KEY>/review/<repo>/       round-N.json, replies.json, pr-threads.json, posted.json
 notes/<KEY>/state/<repo>.json    babysitter state per repo (flock + atomic write)
 notes/<KEY>/worker.log           one line per babysitter job (summary, cost)
+notes/<KEY>/jobs/                the ticket's jobs: <name>.brief.md .job.json .log .exit .md
 notes/archived/<KEY>/            an archived ticket: the whole notes dir, moved once the work is over (`factory notes restore`)
 ```
 
@@ -114,6 +116,20 @@ twice, the gate past `review.max_rounds`, `runner.budget_usd`, or the daily budg
 progress markers and the stamps. Locked acceptance tests: `guard.py` denies edits to them, the hash check is the hard
 gate. Acceptance tests run at the repo's integration-test tier (for Spring: MockMvc on one shared test context),
 never through a browser.
+
+## Jobs
+
+The orchestrator never runs long work inside its session, so `/clear` is safe at any moment. A job runs detached
+(`setsid`, like the phase runner) and outlives the session: `factory job run <KEY> <name> [--cleanup C] -- <command>`
+runs a command in the current folder without the Claude session markers; `factory job worker <KEY> <name> <brief>`
+runs one headless worker on a brief file (`notes/<KEY>/jobs/<name>.brief.md`), role and model from
+`.claude/agents/<agent>.md` (`--agent ticket-worker` Sonnet, `ticket-chore` Haiku; `--model` overrides), from the
+factory folder with `--add-dir` on `--cwd`, under the same deny list, budget, cost record and question handling as
+every worker. Files in `notes/<KEY>/jobs/`: `<name>.job.json` (what), `.log`, `.exit` (written after the cleanup),
+`.md` (a worker's report). On the end one inbox item: info when it passed, important when it failed or asked.
+A running job holds `<name>.lock`: the board shows 🔄, the babysitter leaves the ticket alone and counts job workers
+against `max_workers`, and the ticket is not archived. Key `factory` is factory work that is no ticket.
+`factory job list [<KEY>]` shows running and finished jobs.
 
 ## Reconcile
 

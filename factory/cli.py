@@ -2,6 +2,9 @@
 
   factory ticket key|new|branches|switch|close ...     ticket checkouts (see factory/ticket.py)
   factory ticket run <KEY> [--detach]                  approved plan → unattended to ready-to-push (factory/runner.py)
+  factory job run <KEY> <name> [--cleanup C] -- CMD    detached command; result in the inbox (factory/jobs.py)
+  factory job worker <KEY> <name> <brief> [--agent A]  detached headless worker run of a brief; report in the inbox
+  factory job list [<KEY>]                             running and finished jobs
   factory notes archive|restore <KEY>                  archive a finished ticket's notes / bring them back
   factory tracker show <KEY>                           ticket as text (title, status, body, comments)
   factory tracker children <KEY>                       subtasks / sub-issues
@@ -178,6 +181,9 @@ def main(argv: list[str] | None = None) -> int:
             return m(rest)
         if group == "tracker":
             return _tracker(rest)
+        if group == "job":
+            from .jobs import main as m
+            return m(rest)
         if group == "notes":
             from .archive import main as m
             return m(rest)

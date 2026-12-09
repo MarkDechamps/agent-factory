@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from .. import archive, costs, deploy, gitops, inbox, workspace
+from .. import archive, costs, deploy, gitops, inbox, jobs, workspace
 from ..config import Config, Repo, load
 from ..host import CodeHost, PullRequest, Thread, make as make_host
 from ..tracker import Tracker, make as make_tracker
@@ -163,7 +163,7 @@ class Babysitter:
 
     def busy(self, co: workspace.Checkout) -> bool:
         notes = workspace.notes(self.cfg, co.key)
-        if is_locked(notes / ".worker"):
+        if is_locked(notes / ".worker") or jobs.running(self.cfg, co.key):
             return True
         active = notes / ".active"
         if active.exists() and time.time() - active.stat().st_mtime < self.cfg.babysitter.idle_minutes * 60:
@@ -468,7 +468,8 @@ class Babysitter:
         return True
 
     def running_workers(self) -> int:
-        return sum(is_locked(workspace.notes(self.cfg, k) / ".worker") for k in workspace.ticket_keys(self.cfg))
+        return sum(is_locked(workspace.notes(self.cfg, k) / ".worker") for k in workspace.ticket_keys(self.cfg)) + \
+            jobs.running_workers(self.cfg)
 
 
 def _env_without_claude() -> dict:

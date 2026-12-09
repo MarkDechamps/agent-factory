@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -18,7 +19,7 @@ from pathlib import Path
 from string import Template
 
 from .. import calls, costs, inbox, repo_skills, workspace
-from ..config import Config, load
+from ..config import ROOT, Config, load
 from ..util import current_branch, expand, git_ok, json_update, locked
 
 PROMPTS = Path(__file__).parent / "prompts"
@@ -65,15 +66,17 @@ def model_for(cfg: Config, job: str) -> str:
     return cfg.babysitter.cheap_model if job == "merged" else cfg.babysitter.model
 
 
-def secret_denies(cfg: Config, co: workspace.Checkout) -> list[str]:
+def secret_denies(cfg: Config, co: workspace.Checkout | None) -> list[str]:
+    """Token files, factory.toml and the repo's copied secret files; without a checkout, those of every repo."""
+    repos = [cfg.repo(co.repo_name)] if co else list(cfg.repos)
     paths = [cfg.tracker.token_file, cfg.host.token_file, str(cfg.root / "factory.toml")]
-    paths += [spec.split(":", 1)[0] for spec in cfg.repo(co.repo_name).copy_files]
+    paths += [spec.split(":", 1)[0] for r in repos for spec in r.copy_files]
     out = []
     for p in filter(None, paths):
         full = expand(p)
         out += [f"Read({full})", f"Bash(*{Path(full).name}*)"]
-    # copied secret files inside the clone
-    out += [f"Read({co.path}/{spec.split(':', 1)[1]})" for spec in cfg.repo(co.repo_name).copy_files if ":" in spec]
+    if co:   # copied secret files inside the clone
+        out += [f"Read({co.path}/{spec.split(':', 1)[1]})" for spec in repos[0].copy_files if ":" in spec]
     return out
 
 
@@ -151,19 +154,83 @@ def invoke(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str],
                             TIMEOUT.get(job, 7200))
         except subprocess.TimeoutExpired:
             rc = 124
+    return _finish(cfg, co.key, co.repo_name, job, model_for(cfg, job), out_file, rc, started)
+
+
+def _finish(cfg: Config, key: str, where: str, job: str, model: str, out_file: Path, rc: int,
+            started: float) -> dict | None:
+    """After a headless run: record its cost, log it, file its questions. The structured output plus 'usd', or None."""
     result = _parse(out_file) or {}
     usd = result.get("total_cost_usd", 0.0)
     if result:
-        costs.record(cfg, job, co.key, co.repo_name, model_for(cfg, job), usd, result.get("num_turns", 0))
+        costs.record(cfg, job, key, where, model, usd, result.get("num_turns", 0))
     so = result.get("structured_output") or {}
     if not so.get("summary"):
-        _log(cfg, co, f"{job}: worker failed (exit {rc}, {int(time.time() - started)} s), see {out_file.name}")
+        _log(cfg, key, where, f"{job}: worker failed (exit {rc}, {int(time.time() - started)} s), see {out_file.name}")
         return None
     pushed = f" [pushed {so['pushed']}]" if so.get("pushed") else ""
-    _log(cfg, co, f"{job}: {' '.join(so['summary'].split())}{pushed} (${usd:.2f})")
+    _log(cfg, key, where, f"{job}: {' '.join(so['summary'].split())}{pushed} (${usd:.2f})")
     for q in so.get("questions", []):
-        inbox.add(cfg, co.key, inbox.IMPORTANT, q, action=f"answer in a session: /ticket {co.key}")
+        inbox.add(cfg, key, inbox.IMPORTANT, q, action=f"answer in a session: /ticket {key}")
     return {**so, "usd": usd}
+
+
+# ---------- a job worker (factory/jobs.py): one brief from the orchestrator, run detached
+
+BRIEF_SCHEMA = {**SCHEMA, "properties": {**SCHEMA["properties"], "report": {
+    "type": "string", "description": "your final report for the orchestrator, markdown, as you would answer it"}},
+    "required": SCHEMA["required"] + ["report"]}
+AGENTS = ("ticket-worker", "ticket-chore")
+
+
+def agent(name: str) -> tuple[str, str]:
+    """(model, instructions) of a factory agent definition, .claude/agents/<name>.md of the factory's own folder."""
+    text = (ROOT / ".claude" / "agents" / f"{name}.md").read_text()
+    head, _, body = text.partition("\n---\n") if text.startswith("---") else ("", "", text)
+    model = next((line.split(":", 1)[1].strip() for line in head.splitlines() if line.startswith("model:")), "sonnet")
+    return model, body.strip()
+
+
+def brief_prompt(cfg: Config, key: str, name: str, brief: Path, agent_name: str, cwd: Path) -> str:
+    values = {
+        "key": key, "job": name, "agent": agent_name, "instructions": agent(agent_name)[1], "brief": str(brief),
+        "cwd": str(cwd), "owner": cfg.owner.name, "factory": str(cfg.root / "bin" / "factory"),
+        "rules": str(cfg.root / ".claude/skills/ticket/rules.md"), "lessons": str(cfg.root / "project/lessons.md"),
+        "tools": str(cfg.root / "project/TOOLS.md"), "tools_table": calls.table(cfg),
+        "notes": str(workspace.notes(cfg, key)),
+    }
+    return Template((PROMPTS / "brief.md").read_text()).safe_substitute(values)
+
+
+def brief_command(cfg: Config, co: workspace.Checkout | None, model: str, cwd: Path, text: str) -> list[str]:
+    return [
+        "claude", "-p", text,
+        "--model", model,
+        "--permission-mode", "dontAsk",
+        "--allowedTools", "Read", "Edit", "Write", "Grep", "Glob", "Bash", "StructuredOutput",
+        "--disallowedTools", *DENY, *secret_denies(cfg, co),
+        "--add-dir", str(cwd),
+        "--no-session-persistence",
+        "--max-budget-usd", str(cfg.babysitter.job_budget_usd),
+        "--output-format", "json", "--json-schema", json.dumps(BRIEF_SCHEMA),
+    ]
+
+
+def invoke_brief(cfg: Config, key: str, name: str, brief: Path, agent_name: str, model: str, cwd: Path,
+                 out_file: Path, err_file: Path) -> dict | None:
+    """One headless run of a brief, from the factory folder (its settings and guard hooks apply) on `cwd`.
+    Cost recorded under the agent's name, questions to the inbox, like every worker."""
+    co = workspace.from_path(cfg, cwd)
+    base = cfg.repo(co.repo_name).environ() if co else {}
+    run_env = {**base, "FACTORY_WORKER": "1", "FACTORY_KEY": key, "FACTORY_JOB": name}
+    started = time.time()
+    with out_file.open("w") as out, err_file.open("a") as err:
+        try:
+            rc = run_claude(brief_command(cfg, co, model, cwd, brief_prompt(cfg, key, name, brief, agent_name, cwd)),
+                            cfg.root, {**os.environ, **run_env}, out, err, TIMEOUT["implement"])
+        except subprocess.TimeoutExpired:
+            rc = 124
+    return _finish(cfg, key, f"job {name}", agent_name, model, out_file, rc, started)
 
 
 def run_job(cfg: Config, co: workspace.Checkout, job: str, args: dict[str, str], marks: dict[str, str]) -> int:
@@ -186,9 +253,9 @@ def _parse(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _log(cfg: Config, co: workspace.Checkout, line: str) -> None:
-    with (workspace.notes(cfg, co.key) / "worker.log").open("a") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {co.repo_name} {line}\n")
+def _log(cfg: Config, key: str, where: str, line: str) -> None:
+    with (workspace.notes(cfg, key) / "worker.log").open("a") as f:
+        f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {where} {line}\n")
 
 
 def _pairs(items: list[str]) -> dict[str, str]:

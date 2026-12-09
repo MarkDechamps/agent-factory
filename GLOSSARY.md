@@ -17,6 +17,11 @@ _Avoid_: main agent, session (for the role)
 One fresh headless run that does exactly one job (a plan step, a fix round, a diagnosis) and ends with a report.
 _Avoid_: subagent, bot
 
+**Job**:
+Long work the orchestrator hands off detached (`factory job run` for a command, `factory job worker` for a brief): it
+outlives the session, holds a lock while it runs and reports back through the inbox, so `/clear` is always safe.
+_Avoid_: background task, subagent
+
 **Babysitter**:
 The unattended daemon that watches tickets, PRs and prod, and starts workers only on a real event.
 _Avoid_: watcher, cron
