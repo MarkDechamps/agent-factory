@@ -33,8 +33,12 @@ When the hook says AGENT FACTORY NOT SET UP:
    `factory.toml`, finds what it can, and prints one OK / WARN / FAIL line per check.
 4. Per FAIL or WARN, one short message for all of them, most important first: **what** is needed, **why** (which part
    stops working without it) and **how** to get it (setup.py prints the hint). Rerun until all OK. Docker or a
-   toolchain may stay FAIL when the user does not need it yet: say so and go on.
-5. All OK → tell the user it works and to restart once with `./start` in this folder (it loads the side pane).
+   toolchain may stay FAIL when the user does not need it yet: say so and go on. A "deploys on push" WARN is step 5.
+5. Prod check, per repo: setup reads the CI config for a deploy job. A WARN "deploys on push to <branch>" → propose a
+   `deployed` command from what that job deploys to (`docs/DESIGN.md`, Prod check), run it once, and write it (with
+   `deploy_ref` when the branch is not the default) to factory.toml only when it prints the current head of that
+   branch or one of its commits. A token it needs lives in a file the user makes. No deploy job → nothing to do.
+6. All OK → tell the user it works and to restart once with `./start` in this folder (it loads the side pane).
 
 ## Folder map
 

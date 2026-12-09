@@ -29,7 +29,7 @@ if sys.version_info < (3, 11):
     sys.exit("setup: Python 3.11 or newer is needed (tomllib)")
 
 from factory.config import ConfigError, expand, load  # noqa: E402
-from factory import toolchain  # noqa: E402
+from factory import deploy, toolchain  # noqa: E402
 from factory.util import github_server  # noqa: E402
 
 CERTS_HINT = "docker/certs/ (Docker) or the system CA store"
@@ -208,6 +208,11 @@ def run_checks() -> int:
             src = Path(expand(spec.split(":", 1)[0]))
             c.check(f"{r.name}: secret file {src}", lambda src=src: src.is_file(),
                     "get this file from a teammate (it is not in git)")
+        try:
+            for level, what, hint in deploy.setup_lines(r):
+                c.line(level, what, hint)
+        except (OSError, subprocess.SubprocessError) as e:
+            c.line("WARN", f"{r.name}: prod check not run", f"{type(e).__name__}: {str(e)[:160]}")
         if not r.suite:
             c.line("WARN", f"{r.name}: no suite command", "without it nothing can be pushed by Claude")
         if r.needs_docker:

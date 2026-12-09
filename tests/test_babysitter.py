@@ -280,6 +280,58 @@ class DeployTest(unittest.TestCase):
                          (False, "printed 'v1.2', not a commit sha"))
 
 
+class SetupDeployCheckTest(unittest.TestCase):
+    def setUp(self):
+        self.cfg, self.root = make_root(("api",))
+        self.path = clone_ticket(self.cfg, "GH-1", "api")
+        self.old = sh("git", "rev-parse", "HEAD", cwd=self.path)
+        self.head = commit(self.path, "app.txt", "new\n")
+        sh("git", "push", "-q", "origin", "main", cwd=self.path)
+
+    def lines(self, command: str):
+        return deploy.setup_lines(dataclasses.replace(self.cfg.repo("api"), deployed=command))
+
+    def test_prod_on_head_or_an_older_commit_is_ok(self):
+        self.assertEqual([lv for lv, _, _ in self.lines(f"echo {self.head}")], ["OK"])
+        level, what, _ = self.lines(f"echo {self.old[:7]}")[0]
+        self.assertEqual(level, "OK")
+        self.assertIn("deploy pending", what)
+
+    def test_unknown_sha_or_failing_command_warns(self):
+        self.assertEqual(self.lines("echo 0123456789abcdef")[0][0], "WARN")
+        level, _, hint = self.lines("echo no route to prod >&2; exit 7")[0]
+        self.assertEqual(level, "WARN")
+        self.assertIn("exit 7: no route to prod", hint)
+
+    def test_without_deployed_it_looks_for_a_deploy_job(self):
+        self.assertEqual(self.lines(""), [("OK", "api: prod check: no auto-deploy found, prod check off", "")])
+        wf = self.path / ".github/workflows/cd.yml"
+        wf.parent.mkdir(parents=True)
+        wf.write_text("on:\n  push:\n    branches: [release]\njobs:\n  deploy:\n    runs-on: x\n")
+        commit(self.path, ".github/workflows/cd.yml", wf.read_text())
+        sh("git", "push", "-q", "origin", "main", cwd=self.path)
+        [(level, what, hint)] = self.lines("")
+        self.assertEqual(level, "WARN")
+        self.assertIn("deploys on push to release (.github/workflows/cd.yml)", what)
+        self.assertIn('deploy_ref = "release"', hint)
+
+
+class DeployDiscoveryTest(unittest.TestCase):
+    def test_finds_deploy_jobs_and_their_branch(self):
+        import tempfile
+        from pathlib import Path
+        src = Path(tempfile.mkdtemp())
+        (src / ".github/workflows").mkdir(parents=True)
+        (src / ".github/workflows/ci.yml").write_text("on:\n  pull_request:\njobs:\n  test:\n    runs-on: x\n")
+        (src / ".github/workflows/cd.yml").write_text(
+            "on:\n  push:\n    branches:\n      - production\njobs:\n  deploy:\n    runs-on: x\n")
+        (src / "bitbucket-pipelines.yml").write_text(
+            "pipelines:\n  branches:\n    release:\n      - step:\n          deployment: production\n")
+        self.assertEqual(deploy.find_jobs(src), [deploy.DeployJob(".github/workflows/cd.yml", "production"),
+                                                 deploy.DeployJob("bitbucket-pipelines.yml", "release")])
+        self.assertEqual(deploy.find_jobs(Path(tempfile.mkdtemp())), [])
+
+
 class WorkerTest(unittest.TestCase):
     def test_prompt_fills_every_placeholder(self):
         cfg, _ = make_root()
