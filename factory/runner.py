@@ -36,7 +36,7 @@ from .babysitter import worker
 from .config import Config, load
 from .gate.common import REVIEW, SUITE, has_stamp
 from .gate.guard import LOCK_FILE
-from .util import git, is_dirty, json_update, locked, read_json, write_json
+from .util import env_without_claude, git, is_dirty, json_update, locked, read_json, write_json
 
 READY, STOPPED, USAGE, BUSY = 0, 1, 2, 4
 FIX_ATTEMPTS = 2
@@ -274,7 +274,7 @@ class Runner:
             if not has_stamp(co.path, REVIEW, head):
                 self.check_budget()
                 rc = self.script([sys.executable, "-m", "factory.gate.review", str(co.path), "--key", self.key],
-                                 self.notes / f"gate-{co.repo_name}.log", env=_env())
+                                 self.notes / f"gate-{co.repo_name}.log", env=env_without_claude())
                 self.say(f"{co.repo_name}: review gate exit {rc}")
                 if rc == 1:
                     rounds += 1
@@ -296,7 +296,7 @@ class Runner:
                 return
             log = self.notes / f"suite-{co.repo_name}.log"
             rc = self.script([sys.executable, "-m", "factory.gate.suite", str(co.path), "--log", str(log)],
-                             self.notes / f"suite-{co.repo_name}.out", env=_env())
+                             self.notes / f"suite-{co.repo_name}.out", env=env_without_claude())
             self.say(f"{co.repo_name}: full suite exit {rc}")
             if rc == 0:
                 continue
@@ -341,16 +341,11 @@ def _latest_round(review_dir: Path) -> Path:
     return files[-1] if files else review_dir
 
 
-def _env() -> dict:
-    from .babysitter.daemon import _env_without_claude
-    return _env_without_claude()
-
-
 def detach(cfg: Config, key: str) -> None:
     notes = workspace.notes(cfg, key)
     with (notes / "run.log").open("a") as log:
         subprocess.Popen([sys.executable, "-m", "factory.runner", key], cwd=cfg.root, stdin=subprocess.DEVNULL,
-                         stdout=log, stderr=log, start_new_session=True, env=_env())
+                         stdout=log, stderr=log, start_new_session=True, env=env_without_claude())
     print(f"run: {key} started in the background; log notes/{key}/run.log; the inbox says when it is ready")
 
 

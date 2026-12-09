@@ -28,7 +28,7 @@ from pathlib import Path
 
 from . import archive, inbox, workspace
 from .config import Config, load
-from .util import is_locked, locked, read_json, write_json
+from .util import env_without_claude, is_locked, locked, read_json, write_json
 
 NAME_RX = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 RUN, WORKER = "run", "worker"
@@ -40,18 +40,8 @@ def jobs_dir(cfg: Config, key: str) -> Path:
     return workspace.notes(cfg, key) / "jobs"
 
 
-def _key(raw: str) -> str:
-    return raw if raw == workspace.FACTORY_KEY else workspace.normalize_key(raw)
-
-
 def _meta_file(d: Path, name: str) -> Path:
-    return d / f"{name}.job.json"
-
-
-def running(cfg: Config, key: str) -> list[str]:
-    """Names of the key's jobs that run now (their lock is held)."""
-    d = workspace.notes_path(cfg, key) / "jobs"
-    return sorted(m.name[:-len(".job.json")] for m in d.glob("*.job.json") if is_locked(d / m.name[:-len(".job.json")]))
+    return d / f"{name}{workspace.JOB_META}"
 
 
 def running_workers(cfg: Config) -> int:
@@ -59,8 +49,8 @@ def running_workers(cfg: Config) -> int:
     if not cfg.notes_dir.is_dir():
         return 0
     count = 0
-    for meta in cfg.notes_dir.glob("*/jobs/*.job.json"):
-        name = meta.name[:-len(".job.json")]
+    for meta in cfg.notes_dir.glob(f"*/jobs/*{workspace.JOB_META}"):
+        name = workspace.job_name(meta)
         if read_json(meta, {}).get("kind") == WORKER and is_locked(meta.parent / name):
             count += 1
     return count
@@ -88,11 +78,10 @@ def prepare(cfg: Config, key: str, name: str, meta: dict) -> Path:
 def detach(cfg: Config, key: str, name: str) -> None:
     """Start `python -m factory.jobs _exec <KEY> <name>` in its own session (like runner.detach): it survives the
     orchestrator. The job's own cwd comes from its meta."""
-    from .babysitter.daemon import _env_without_claude
     with (jobs_dir(cfg, key) / f"{name}.log").open("a") as log:
         subprocess.Popen([sys.executable, "-m", "factory.jobs", "_exec", key, name], cwd=cfg.root,
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                         env=_env_without_claude())
+                         env=env_without_claude())
 
 
 # ---------- running (the detached side)
@@ -176,12 +165,12 @@ def _age(seconds: float) -> str:
 def listing(cfg: Config, key: str | None = None) -> list[str]:
     if not cfg.notes_dir.is_dir():
         return []
-    dirs = [workspace.notes_path(cfg, key) / "jobs"] if key else sorted(cfg.notes_dir.glob("*/jobs"))
+    dirs = [workspace.jobs_path(cfg, key)] if key else sorted(cfg.notes_dir.glob("*/jobs"))
     now, out = time.time(), []
     for d in dirs:
-        for meta_file in sorted(d.glob("*.job.json")):
+        for meta_file in sorted(d.glob(f"*{workspace.JOB_META}")):
             meta = read_json(meta_file, {})
-            name = meta_file.name[:-len(".job.json")]
+            name = workspace.job_name(meta_file)
             exit_file = d / f"{name}.exit"
             if is_locked(d / name):
                 status, age = "running", now - meta.get("started", now)
@@ -220,7 +209,7 @@ def main(argv: list[str]) -> int:
             cleanup = _opt(head, "--cleanup")
             if len(head) != 2 or not command:
                 raise ValueError("usage: factory job run <KEY> <name> [--cleanup '<cmd>'] -- <command...>")
-            cfg, key, name = load(), _key(head[0]), head[1]
+            cfg, key, name = load(), workspace.normalize_key(head[0]), head[1]
             prepare(cfg, key, name, {"kind": RUN, "command": command, "cleanup": cleanup, "cwd": os.getcwd()})
             detach(cfg, key, name)
             print(f"job {name} started: log notes/{key}/jobs/{name}.log, exit code in {name}.exit; "
@@ -239,7 +228,7 @@ def main(argv: list[str]) -> int:
             brief = Path(rest[2]).resolve()
             if not brief.is_file():
                 raise ValueError(f"no brief file {brief}")
-            cfg, key, name = load(), _key(rest[0]), rest[1]
+            cfg, key, name = load(), workspace.normalize_key(rest[0]), rest[1]
             model = model_opt or worker.agent(agent_name)[0]
             prepare(cfg, key, name, {"kind": WORKER, "brief": str(brief), "agent": agent_name, "model": model,
                                      "cwd": str(cwd)})
@@ -248,7 +237,7 @@ def main(argv: list[str]) -> int:
                   f"the inbox says when it ends")
             return 0
         if cmd == "list" and len(rest) <= 1:
-            lines = listing(load(), _key(rest[0]) if rest else None)
+            lines = listing(load(), workspace.normalize_key(rest[0]) if rest else None)
             print("\n".join(lines) if lines else "no jobs")
             return 0
     except ValueError as e:

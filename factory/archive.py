@@ -52,8 +52,7 @@ def blockers(cfg: Config, key: str, by_hand: bool = False) -> list[str]:
     out = [why for co in workspace.checkouts(cfg, key) if (why := workspace.unsaved_work(cfg, co))]
     if is_locked(notes / ".worker"):
         out.append("a worker or the phase runner holds the ticket")
-    from . import jobs
-    out += [f"job {name} runs" for name in jobs.running(cfg, key)]
+    out += [f"job {name} runs" for name in workspace.running_jobs(cfg, key)]
     if by_hand:
         return out
     active = notes / ".active"
@@ -99,7 +98,7 @@ def main(argv: list[str]) -> int:
         print(__doc__.split("\n\n", 1)[1].split("\n\n", 1)[0], file=sys.stderr)
         return 2
     cfg = load()
-    key = workspace.normalize_key(argv[1]) if argv[1] != workspace.FACTORY_KEY else argv[1]
+    key = workspace.normalize_key(argv[1])
     if argv[0] == "restore":
         dest = restore(cfg, key)
         print(f"restored {dest}" if dest else f"{key} is not archived" + (" (active)" if (cfg.notes_dir / key).is_dir()

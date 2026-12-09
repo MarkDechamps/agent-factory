@@ -79,6 +79,12 @@ class JobRunTest(unittest.TestCase):
         self.assertTrue(any("tests" in x and "exit 0" in x for x in lines), lines)
 
 
+class JobKeyTest(unittest.TestCase):
+    def test_one_key_normaliser_keeps_the_factory_key(self):
+        self.assertEqual(workspace.normalize_key("gh-1"), "GH-1")
+        self.assertEqual(workspace.normalize_key(workspace.FACTORY_KEY), workspace.FACTORY_KEY)
+
+
 class JobWorkerTest(unittest.TestCase):
     def setUp(self):
         self.cfg, self.root = make_root()
@@ -156,7 +162,7 @@ class JobLockTest(unittest.TestCase):
         co = workspace.checkouts(self.cfg, "GH-5")[0]
         self.assertNotEqual(board.card(self.cfg, "GH-5").who, board.WORKING)
         with locked(self.lock):
-            self.assertEqual(jobs.running(self.cfg, "GH-5"), ["w"])
+            self.assertEqual(workspace.running_jobs(self.cfg, "GH-5"), ["w"])
             self.assertEqual(board.card(self.cfg, "GH-5").who, board.WORKING)
             self.assertEqual(b.running_workers(), 1)
             self.assertFalse(b.can_start(co, "build"))

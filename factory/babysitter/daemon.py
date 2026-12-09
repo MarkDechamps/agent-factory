@@ -18,8 +18,8 @@ from .. import archive, costs, deploy, gitops, inbox, jobs, workspace
 from ..config import Config, Repo, load
 from ..host import CodeHost, PullRequest, Thread, make as make_host
 from ..tracker import Tracker, make as make_tracker
-from ..util import (ApiError, current_branch, git, git_ok, is_dirty, is_locked, json_update, locked,
-                    merge_in_progress, read_json, run, write_json)
+from ..util import (ApiError, current_branch, env_without_claude, git, git_ok, is_dirty, is_locked, json_update,
+                    locked, merge_in_progress, read_json, run, write_json)
 
 TRACKER_SYNC_SECONDS = 900
 MAX_FAILURES = 2
@@ -163,7 +163,7 @@ class Babysitter:
 
     def busy(self, co: workspace.Checkout) -> bool:
         notes = workspace.notes(self.cfg, co.key)
-        if is_locked(notes / ".worker") or jobs.running(self.cfg, co.key):
+        if is_locked(notes / ".worker") or workspace.running_jobs(self.cfg, co.key):
             return True
         active = notes / ".active"
         if active.exists() and time.time() - active.stat().st_mtime < self.cfg.babysitter.idle_minutes * 60:
@@ -273,7 +273,7 @@ class Babysitter:
                               f"{co.repo_name} conflicts with {repo.default_branch} in {', '.join(files)}; "
                               f"no PR yet, so the babysitter leaves the merge to the session.")
             elif run(["git", "-C", str(co.path), "push", "-q", "origin", f"HEAD:{branch}"], check=False,
-                     env=_env_without_claude()).returncode == 0:
+                     env=env_without_claude()).returncode == 0:
                 self.say(f"{co.key}/{co.repo_name}: merged {repo.default_branch} in ({behind} commit(s)) and pushed")
             else:
                 git(co.path, "reset", "-q", "--keep", f"origin/{branch}")
@@ -451,7 +451,7 @@ class Babysitter:
         cmd += [f"--arg={k}={v}" for k, v in args.items()] + [f"--mark={k}={v}" for k, v in marks.items()]
         with self.log_file.open("a") as log:
             subprocess.Popen(cmd, cwd=self.cfg.root, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                             start_new_session=True, env=_env_without_claude())
+                             start_new_session=True, env=env_without_claude())
         self.say(f"{co.key}/{co.repo_name}: worker '{job}' started")
 
     def can_start(self, co: workspace.Checkout, job: str) -> bool:
@@ -470,11 +470,6 @@ class Babysitter:
     def running_workers(self) -> int:
         return sum(is_locked(workspace.notes(self.cfg, k) / ".worker") for k in workspace.ticket_keys(self.cfg)) + \
             jobs.running_workers(self.cfg)
-
-
-def _env_without_claude() -> dict:
-    """The daemon and what it starts are not a Claude session: drop the session markers it inherited from the hook."""
-    return {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_"))}
 
 
 def claude_session_in(directory: Path) -> int | None:
@@ -539,7 +534,7 @@ def ensure(cfg: Config) -> bool:
     with (cfg.state_dir / "daemon.log").open("a") as log:
         subprocess.Popen([sys.executable, "-m", "factory.babysitter.daemon", "run"], cwd=cfg.root,
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                         env=_env_without_claude())
+                         env=env_without_claude())
     return True
 
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import Config
-from .util import current_branch, git, git_ok, is_dirty
+from .util import current_branch, git, git_ok, is_dirty, is_locked
 
 ARCHIVED = "archived"     # notes/archived/<KEY>/
 FACTORY_KEY = "factory"   # notes/factory/: factory work that is no ticket (jobs); never archived, never on the board
@@ -20,7 +20,8 @@ def key_regex(cfg: Config) -> re.Pattern:
 
 
 def normalize_key(key: str) -> str:
-    return key.upper()
+    """A ticket key as typed → its normal form; the factory's own key stays as it is."""
+    return key if key == FACTORY_KEY else key.upper()
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,24 @@ def notes(cfg: Config, key: str) -> Path:
     p = notes_path(cfg, key)
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+JOB_META = ".job.json"    # notes/<KEY>/jobs/<name>.job.json: a job's meta (factory/jobs.py)
+
+
+def jobs_path(cfg: Config, key: str) -> Path:
+    """The jobs dir of a key, without creating anything."""
+    return notes_path(cfg, key) / "jobs"
+
+
+def job_name(meta: Path) -> str:
+    return meta.name.removesuffix(JOB_META)
+
+
+def running_jobs(cfg: Config, key: str) -> list[str]:
+    """Names of the key's jobs that run now (their lock notes/<KEY>/jobs/<name>.lock is held)."""
+    d = jobs_path(cfg, key)
+    return sorted(job_name(m) for m in d.glob(f"*{JOB_META}") if is_locked(d / job_name(m)))
 
 
 def unsaved_work(cfg: Config, co: Checkout) -> str:

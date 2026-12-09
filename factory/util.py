@@ -62,6 +62,12 @@ def current_branch(repo: str | Path) -> str:
     return git(repo, "rev-parse", "--abbrev-ref", "HEAD")
 
 
+def env_without_claude() -> dict:
+    """The environment without the Claude session markers: what the factory starts detached (the babysitter, its
+    workers, the phase runner, jobs) is no Claude session, even when a hook or a session started it."""
+    return {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDECODE", "CLAUDE_CODE_"))}
+
+
 # ---------- secrets and HTTP
 
 def read_token(token_file: str) -> str:
