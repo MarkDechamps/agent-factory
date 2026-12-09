@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import re
+import shutil
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterator
 
 from .config import Config
-from .util import current_branch, git, git_ok, is_dirty, is_locked
+from .util import current_branch, git, git_ok, is_dirty, is_locked, locked
 
 ARCHIVED = "archived"     # notes/archived/<KEY>/
 FACTORY_KEY = "factory"   # notes/factory/: factory work that is no ticket (jobs); never archived, never on the board
@@ -77,12 +81,67 @@ def notes_path(cfg: Config, key: str) -> Path:
     return archived_dir(cfg) / key if is_archived(cfg, key) else cfg.notes_dir / key
 
 
+_held = threading.local()
+
+
+@contextmanager
+def ticket_lock(cfg: Config, key: str) -> Iterator[None]:
+    """The per-ticket lock (.factory/locks/<KEY>.lock) that makes moving notes/<KEY> safe: archiving holds it across
+    the readiness check and the move; whoever creates or moves notes (notes(), restore, a job start, the activity
+    hook) takes it too. Re-entrant within a thread."""
+    lock = cfg.state_dir / "locks" / key
+    held = getattr(_held, "keys", None)
+    if held is None:
+        held = _held.keys = set()
+    if str(lock) in held:
+        yield
+        return
+    with locked(lock):
+        held.add(str(lock))
+        try:
+            yield
+        finally:
+            held.discard(str(lock))
+
+
+def is_split(cfg: Config, key: str) -> bool:
+    """Both notes/<KEY> and notes/archived/<KEY> exist (a writer recreated notes/<KEY> after the move)."""
+    return (cfg.notes_dir / key).is_dir() and (archived_dir(cfg) / key).is_dir()
+
+
+def _marker(p: Path) -> bool:
+    return p.is_file() and (p.name == ".active" or p.name.endswith(".lock"))
+
+
+def merge_split(cfg: Config, key: str) -> bool:
+    """Heal a split: when notes/<KEY> holds only marker files (.active, *.lock), the archived notes move back into it
+    (its markers win) and True; otherwise nothing moves and False: the owner compares the two by hand."""
+    with ticket_lock(cfg, key):
+        active, archived = cfg.notes_dir / key, archived_dir(cfg) / key
+        if not is_split(cfg, key) or not all(_marker(p) for p in active.iterdir()):
+            return False
+        for p in archived.iterdir():
+            if (active / p.name).exists():
+                p.unlink()                    # a stale marker of the archived copy
+            else:
+                shutil.move(str(p), str(active / p.name))
+        archived.rmdir()
+        return True
+
+
 def notes(cfg: Config, key: str) -> Path:
-    """The notes dir of a key, created when the key has none. An archived ticket's notes stay where they are (no
-    second notes/<KEY> next to the archive); `factory notes restore` brings them back."""
+    """The notes dir of a key, created when the key has none (under the ticket lock). An archived ticket's notes stay
+    where they are (no second notes/<KEY> next to the archive); `factory notes restore` brings them back. A split
+    whose notes/<KEY> holds only markers is merged back."""
     p = notes_path(cfg, key)
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    if p.is_dir() and not is_split(cfg, key):
+        return p
+    with ticket_lock(cfg, key):
+        if is_split(cfg, key):
+            merge_split(cfg, key)
+        p = notes_path(cfg, key)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
 
 
 JOB_META = ".job.json"    # notes/<KEY>/jobs/<name>.job.json: a job's meta (factory/jobs.py)

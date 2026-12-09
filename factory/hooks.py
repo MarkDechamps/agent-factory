@@ -68,11 +68,11 @@ def activity(data: dict) -> int:
     calls.record(cfg, data, keys)
     now = time.time()
     for key in keys:
-        active = workspace.notes_path(cfg, key) / ".active"
-        if active.exists() and now - active.stat().st_mtime < 60:
-            continue
-        active.parent.mkdir(parents=True, exist_ok=True)
-        active.touch()
+        with workspace.ticket_lock(cfg, key):         # never recreate notes/<KEY> while it is being archived
+            active = workspace.notes(cfg, key) / ".active"
+            if active.exists() and now - active.stat().st_mtime < 60:
+                continue
+            active.touch()
     return 0
 
 

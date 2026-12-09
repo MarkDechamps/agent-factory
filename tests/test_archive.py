@@ -1,10 +1,12 @@
 """Archived tickets: when the babysitter and `ticket close` move notes/<KEY> to notes/archived/<KEY>, and when never."""
 import dataclasses
+import threading
 import unittest
+from unittest import mock
 
-from factory import archive, board, inbox, reconcile, ticket, workspace
+from factory import archive, board, inbox, jobs, reconcile, ticket, workspace
 from factory.babysitter import daemon
-from factory.util import json_update, locked
+from factory.util import is_locked, json_update, locked
 
 from helpers import FakeHost, FakeTracker, clone_ticket, commit, make_root, sh
 
@@ -129,6 +131,76 @@ class ArchiveTest(unittest.TestCase):
         sh("rm", "-rf", str(self.path.parent))
         inbox.add(self.cfg, "GH-1", inbox.INFO, "late news")
         self.assertFalse(any("neither checkout nor notes" in f.text for f in reconcile.findings(self.cfg)))
+
+
+class ArchiveRaceTest(unittest.TestCase):
+    """The readiness check and the move happen under one per-ticket lock; whoever creates notes takes it too."""
+
+    def setUp(self):
+        self.cfg, self.root = make_root(idle_minutes=30)
+        (workspace.notes(self.cfg, "GH-1") / "plan.md").write_text("plan")
+        tracker_says(self.cfg, "GH-1", "done")
+        self.b = daemon.Babysitter(self.cfg, FakeHost(), FakeTracker())
+
+    def test_a_job_started_between_check_and_move_waits_and_brings_the_ticket_back(self):
+        real_ready, started = archive.ready, {}
+
+        def start_job():
+            started["claim"] = jobs.prepare(self.cfg, "GH-1", "late", {"kind": jobs.RUN, "command": ["true"]})
+
+        def ready_then_race(cfg, key, *a, **kw):
+            why = real_ready(cfg, key, *a, **kw)
+            t = threading.Thread(target=start_job)
+            t.start()
+            t.join(0.5)                       # another process starts a job while the babysitter decided to archive
+            started["thread"] = t
+            return why
+
+        with mock.patch.object(archive, "ready", ready_then_race):
+            self.b.archive_finished()
+        started["thread"].join(5)
+        self.assertFalse(workspace.is_archived(self.cfg, "GH-1"))
+        self.assertFalse((self.cfg.notes_dir / "archived" / "GH-1").exists())
+        self.assertEqual((self.cfg.notes_dir / "GH-1" / "plan.md").read_text(), "plan")
+        self.assertTrue((self.cfg.notes_dir / "GH-1" / "jobs" / "late.job.json").exists())
+
+    def split(self, *names):
+        archive.archive(self.cfg, "GH-1")
+        for name in names:
+            (self.cfg.notes_dir / "GH-1").mkdir(exist_ok=True)
+            (self.cfg.notes_dir / "GH-1" / name).write_text("new")
+
+    def test_a_split_with_only_markers_is_merged_back_by_restore(self):
+        self.split(".active", ".worker.lock")
+        self.assertEqual(archive.restore(self.cfg, "GH-1"), self.cfg.notes_dir / "GH-1")
+        self.assertEqual((self.cfg.notes_dir / "GH-1" / "plan.md").read_text(), "plan")
+        self.assertEqual((self.cfg.notes_dir / "GH-1" / ".active").read_text(), "new")
+        self.assertFalse((self.cfg.notes_dir / "archived" / "GH-1").exists())
+
+    def test_a_split_with_only_markers_is_merged_back_by_notes(self):
+        self.split(".active")
+        self.assertEqual(workspace.notes(self.cfg, "GH-1"), self.cfg.notes_dir / "GH-1")
+        self.assertEqual((self.cfg.notes_dir / "GH-1" / "plan.md").read_text(), "plan")
+        self.assertFalse((self.cfg.notes_dir / "archived" / "GH-1").exists())
+
+    def test_a_split_with_real_notes_is_refused_and_filed_once(self):
+        self.split("plan.md")
+        with self.assertRaises(FileExistsError):
+            archive.restore(self.cfg, "GH-1")
+        with mock.patch.object(self.b, "say") as say:
+            self.b.archive_finished()
+            self.b.archive_finished()
+        say.assert_not_called()
+        items = inbox.open_items(self.cfg, "GH-1")
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].level, inbox.IMPORTANT)
+        self.assertIn("notes/archived/GH-1", items[0].text)
+        self.assertEqual((self.cfg.notes_dir / "GH-1" / "plan.md").read_text(), "new")      # nothing lost
+        self.assertEqual((self.cfg.notes_dir / "archived" / "GH-1" / "plan.md").read_text(), "plan")
+
+    def test_checking_a_lock_creates_no_dir(self):
+        self.assertFalse(is_locked(self.root / "gone" / ".worker"))
+        self.assertFalse((self.root / "gone").exists())
 
 
 class CloseTest(unittest.TestCase):

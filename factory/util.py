@@ -248,7 +248,10 @@ def locked(path: Path, blocking: bool = True) -> Iterator[bool]:
 
 
 def is_locked(path: Path) -> bool:
-    """True when another process holds the flock on <path>.lock."""
+    """True when another process holds the flock on <path>.lock. Creates nothing: no lock file, nobody holds it (a
+    check must not bring back a notes dir that was just archived)."""
+    if not path.with_name(path.name + ".lock").exists():
+        return False
     with locked(path, blocking=False) as got:
         return not got
 

@@ -63,15 +63,16 @@ def prepare(cfg: Config, key: str, name: str, meta: dict) -> Path:
     job's meta. Returns the jobs dir."""
     if not NAME_RX.fullmatch(name):
         raise ValueError(f"job name '{name}': letters, digits, '.', '_' and '-' only")
-    if key != workspace.FACTORY_KEY:
-        archive.restore(cfg, key)
-    d = jobs_dir(cfg, key)
-    d.mkdir(parents=True, exist_ok=True)
-    if is_locked(d / name):
-        raise FileExistsError(f"job {name} of {key} is still running (factory job list {key})")
-    for suffix in (".exit", ".md", ".log"):
-        (d / f"{name}{suffix}").unlink(missing_ok=True)
-    write_json(_meta_file(d, name), {**meta, "name": name, "key": key, "started": time.time()})
+    with workspace.ticket_lock(cfg, key):     # no archiving between bringing the ticket back and claiming the job
+        if key != workspace.FACTORY_KEY:
+            archive.restore(cfg, key)
+        d = jobs_dir(cfg, key)
+        d.mkdir(parents=True, exist_ok=True)
+        if is_locked(d / name):
+            raise FileExistsError(f"job {name} of {key} is still running (factory job list {key})")
+        for suffix in (".exit", ".md", ".log"):
+            (d / f"{name}{suffix}").unlink(missing_ok=True)
+        write_json(_meta_file(d, name), {**meta, "name": name, "key": key, "started": time.time()})
     return d
 
 

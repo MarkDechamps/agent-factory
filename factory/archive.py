@@ -2,13 +2,16 @@
 only active tickets. Nothing is deleted; restore moves it back. No network, no LLM.
 
 factory notes archive <KEY>    archive by hand (refuses while a checkout holds unsaved work or a worker/job runs)
-factory notes restore <KEY>    move an archived ticket back to notes/<KEY> (a no-op when it is active)
+factory notes restore <KEY>    move an archived ticket back to notes/<KEY> (a no-op when it is active; merges a split)
 
 The work is over when (a) every PR is merged, the tracker comment is posted (`merged_posted`) and, per repo with
 `deployed`, the merge is live on prod; or (b) the tracker says done/dropped and no checkout is left. The babysitter
 archives such a ticket each tick and `factory ticket close` right after deleting the checkout, but never while a
 checkout has a dirty tree or unpushed commits, a worker, runner or job lock is held, `.active` is fresh, or inbox
-items for the ticket are open.
+items for the ticket are open. The readiness check and the move run under the ticket lock (workspace.ticket_lock),
+which every writer that creates or moves notes/<KEY> takes too. Should both notes/<KEY> and notes/archived/<KEY> exist
+anyway, restore and notes() merge the archive back when notes/<KEY> holds only markers (.active, *.lock); otherwise
+the babysitter files one important inbox item and leaves both alone.
 """
 from __future__ import annotations
 
@@ -75,22 +78,43 @@ def archive(cfg: Config, key: str) -> Path:
     src, dest = cfg.notes_dir / key, workspace.archived_dir(cfg) / key
     if key == workspace.FACTORY_KEY:
         raise PermissionError("the factory's own notes are never archived")
-    if not src.is_dir():
-        raise FileNotFoundError(f"no notes/{key} to archive" + (" (archived already)" if dest.is_dir() else ""))
-    if dest.exists():
-        raise FileExistsError(f"{dest} exists already: compare it with {src} by hand")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(src), str(dest))
+    with workspace.ticket_lock(cfg, key):
+        if not src.is_dir():
+            raise FileNotFoundError(f"no notes/{key} to archive" + (" (archived already)" if dest.is_dir() else ""))
+        if dest.exists():
+            raise FileExistsError(split_text(key))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(src), str(dest))
     return dest
+
+
+def archive_if_ready(cfg: Config, key: str) -> str:
+    """Archive the ticket when it is ready; the check and the move under one ticket lock. Why, "" when not."""
+    with workspace.ticket_lock(cfg, key):
+        why = ready(cfg, key)
+        if why:
+            archive(cfg, key)
+        return why
+
+
+def split_text(key: str) -> str:
+    return (f"notes/{key} and notes/archived/{key} both exist and notes/{key} holds more than markers: compare them "
+            f"by hand, keep one")
 
 
 def restore(cfg: Config, key: str) -> Path | None:
-    """Move notes/archived/<KEY> back; None when the ticket was not archived."""
-    if not workspace.is_archived(cfg, key):
-        return None
-    dest = cfg.notes_dir / key
-    shutil.move(str(workspace.archived_dir(cfg) / key), str(dest))
-    return dest
+    """Move notes/archived/<KEY> back; None when the ticket was not archived. A split (both dirs) is merged back when
+    notes/<KEY> holds only markers, else FileExistsError."""
+    with workspace.ticket_lock(cfg, key):
+        if workspace.is_split(cfg, key):
+            if not workspace.merge_split(cfg, key):
+                raise FileExistsError(split_text(key))
+            return cfg.notes_dir / key
+        if not workspace.is_archived(cfg, key):
+            return None
+        dest = cfg.notes_dir / key
+        shutil.move(str(workspace.archived_dir(cfg) / key), str(dest))
+        return dest
 
 
 def main(argv: list[str]) -> int:
@@ -100,7 +124,11 @@ def main(argv: list[str]) -> int:
     cfg = load()
     key = workspace.normalize_key(argv[1])
     if argv[0] == "restore":
-        dest = restore(cfg, key)
+        try:
+            dest = restore(cfg, key)
+        except FileExistsError as e:
+            print(f"notes: {e}", file=sys.stderr)
+            return 4
         print(f"restored {dest}" if dest else f"{key} is not archived" + (" (active)" if (cfg.notes_dir / key).is_dir()
                                                                          else " (no notes)"))
         return 0

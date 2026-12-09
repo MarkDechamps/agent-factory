@@ -77,15 +77,18 @@ class Babysitter:
     def archive_finished(self) -> None:
         """Move the notes of every ticket whose work is over to notes/archived/ (factory/archive.py)."""
         for key in archive.keys(self.cfg):
-            why = archive.ready(self.cfg, key)
-            if not why:
+            if workspace.is_split(self.cfg, key) and (self.dry_run or not workspace.merge_split(self.cfg, key)):
+                if not self.dry_run:
+                    inbox.add(self.cfg, key, inbox.IMPORTANT, archive.split_text(key),
+                              action=f"merge them by hand, then `factory notes restore {key}`")
                 continue
             if self.dry_run:
-                self.say(f"{key}: would archive its notes ({why})")
+                if why := archive.ready(self.cfg, key):
+                    self.say(f"{key}: would archive its notes ({why})")
                 continue
             try:
-                archive.archive(self.cfg, key)
-                self.say(f"{key}: notes archived ({why})")
+                if why := archive.archive_if_ready(self.cfg, key):
+                    self.say(f"{key}: notes archived ({why})")
             except OSError as e:
                 self.say(f"{key}: archiving failed: {e}")
 
